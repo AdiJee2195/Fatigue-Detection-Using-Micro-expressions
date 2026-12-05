@@ -73,6 +73,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install MediaPipe native libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgles2
+
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:

@@ -6,6 +6,8 @@ Tests:
 - Real experimental POS rPPG pipeline with SNR quality gating.
 - Temporal sequence analysis (PERCLOS, blink rate, yawn frequency, trend slope).
 """
+import builtins
+
 import numpy as np
 import pytest
 from PIL import Image
@@ -18,6 +20,35 @@ from vision_service.features import (
 from vision_service.rppg import ExperimentalRppgProvider
 from vision_service.status import SignalStatus
 from vision_service.temporal import TemporalSequenceAnalyzer
+import vision_service.features as features
+import vision_service.rppg as rppg
+
+
+@pytest.mark.parametrize('failure', ['missing_model', 'missing_native_library'])
+def test_unavailable_landmarker_reports_provenance_without_crashing(monkeypatch, failure):
+    original_import = builtins.__import__
+
+    def import_without_mediapipe(name, *args, **kwargs):
+        if name == 'mediapipe':
+            raise OSError('libEGL.so.1: cannot open shared object file')
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(
+        features,
+        'resolve_landmarker_model_path',
+        lambda path: None if failure == 'missing_model' else '/models/face_landmarker.task',
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(builtins, '__import__', import_without_mediapipe)
+        provider = MediaPipeFaceLandmarkerProvider()
+
+    result = provider.extract(FaceCrop(image=None, source=FaceSource.NONE))
+    assert not provider.available
+    assert result.ear_status == SignalStatus.UNAVAILABLE
+    assert result.au_status == SignalStatus.UNAVAILABLE
+    assert result.ear is None
+    assert result.au == {}
+    assert result.landmarks is None
 
 
 def test_mediapipe_landmarker_model_available():
@@ -112,6 +143,14 @@ def test_rppg_insufficient_samples():
     assert res.bpm is None
     assert res.status == SignalStatus.ESTIMATED
     assert res.quality == 0.0
+
+
+def test_rppg_missing_scipy_reports_unavailable(monkeypatch):
+    monkeypatch.setattr(rppg, 'HAS_SCIPY', False)
+    provider = ExperimentalRppgProvider()
+    result = provider.extract(FaceCrop(image=None, source=FaceSource.NONE))
+    assert result.status == SignalStatus.UNAVAILABLE
+    assert result.bpm is None
 
 
 def test_temporal_sequence_analyzer():

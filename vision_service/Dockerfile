@@ -3,6 +3,11 @@
 FROM python:3.11-slim
 WORKDIR /app
 
+# MediaPipe loads EGL/GLES shared libraries even when inference uses the CPU.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libegl1 libgles2 \
+    && rm -rf /var/lib/apt/lists/*
+
 # Stub mode needs only the web layer; the ML extras are what make the image big,
 # so install them from the same file the local dev flow uses.
 COPY vision_service/requirements.txt ./vision_service/requirements.txt

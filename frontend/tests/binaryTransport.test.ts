@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   encodeBinaryFrame,
   decodeBinaryFrame,
@@ -10,8 +10,12 @@ import {
 } from '../src/lib/binaryFrame';
 
 describe('Binary WebSocket Transport Protocol (Issue 7)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it('correctly packs and unpacks a binary frame', () => {
-    const rawBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+    const rawBytes = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46,
+    ]);
     const timestamp = 1712850000123;
     const packed = encodeBinaryFrame(rawBytes, timestamp, FORMAT_JPEG);
 
@@ -49,6 +53,18 @@ describe('Binary WebSocket Transport Protocol (Issue 7)', () => {
   it('rejects buffers shorter than HEADER_SIZE_BYTES', () => {
     const tooShort = new ArrayBuffer(5);
     expect(() => decodeBinaryFrame(tooShort)).toThrow(/Buffer too short/);
+  });
+
+  it('preserves image bytes in a browser without Node Buffer', () => {
+    vi.stubGlobal('Buffer', undefined);
+    const packed = base64ToBinaryFrame('AH+A/w==', 1712850000789);
+    expect(Array.from(decodeBinaryFrame(packed).imageBytes)).toEqual([
+      0, 127, 128, 255,
+    ]);
+  });
+
+  it('rejects invalid base64 input', () => {
+    expect(() => base64ToBinaryFrame('%not-base64%', 1712850000789)).toThrow();
   });
 
   it('accurately measures bandwidth and payload savings', () => {

@@ -19,9 +19,10 @@ export const HEADER_SIZE_BYTES = 9;
 export function encodeBinaryFrame(
   imageBytes: Uint8Array | ArrayBuffer,
   timestampMs: number,
-  formatFlag: number = FORMAT_JPEG
+  formatFlag: number = FORMAT_JPEG,
 ): ArrayBuffer {
-  const bytes = imageBytes instanceof Uint8Array ? imageBytes : new Uint8Array(imageBytes);
+  const bytes =
+    imageBytes instanceof Uint8Array ? imageBytes : new Uint8Array(imageBytes);
   const totalLength = HEADER_SIZE_BYTES + bytes.byteLength;
   const buffer = new ArrayBuffer(totalLength);
   const view = new DataView(buffer);
@@ -48,7 +49,9 @@ export function decodeBinaryFrame(buffer: ArrayBuffer): {
   imageBytes: Uint8Array;
 } {
   if (buffer.byteLength < HEADER_SIZE_BYTES) {
-    throw new Error(`Buffer too short: expected at least ${HEADER_SIZE_BYTES} bytes, got ${buffer.byteLength}`);
+    throw new Error(
+      `Buffer too short: expected at least ${HEADER_SIZE_BYTES} bytes, got ${buffer.byteLength}`,
+    );
   }
 
   const view = new DataView(buffer);
@@ -65,10 +68,10 @@ export function decodeBinaryFrame(buffer: ArrayBuffer): {
 export function base64ToBinaryFrame(
   base64Str: string,
   timestampMs: number,
-  formatFlag: number = FORMAT_JPEG
+  formatFlag: number = FORMAT_JPEG,
 ): ArrayBuffer {
   // Decode base64 to binary
-  const binaryString = typeof atob === 'function' ? atob(base64Str) : Buffer.from(base64Str, 'base64').toString('binary');
+  const binaryString = atob(base64Str);
   const len = binaryString.length;
   const bytes = new Uint8Array(len);
   for (let i = 0; i < len; i++) {

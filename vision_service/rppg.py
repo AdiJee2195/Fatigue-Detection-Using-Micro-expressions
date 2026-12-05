@@ -111,7 +111,7 @@ class ExperimentalRppgProvider:
                 timestamp: Optional[float] = None,
                 session_id: str = "default") -> RppgResult:
         if not HAS_SCIPY:
-            return RppgResult(status=SignalStatus.MODEL_UNAVAILABLE)
+            return RppgResult(status=SignalStatus.UNAVAILABLE)
 
         ts = timestamp if timestamp is not None else time.time()
         rgb = self.extract_skin_rgb(crop, landmarks)

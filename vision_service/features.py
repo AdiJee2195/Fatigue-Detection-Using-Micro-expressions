@@ -139,8 +139,8 @@ class MediaPipeFaceLandmarkerProvider:
     def extract(self, crop: FaceCrop) -> EarAuResult:
         if self._detector is None:
             return EarAuResult(
-                ear_status=SignalStatus.MODEL_UNAVAILABLE,
-                au_status=SignalStatus.MODEL_UNAVAILABLE,
+                ear_status=SignalStatus.UNAVAILABLE,
+                au_status=SignalStatus.UNAVAILABLE,
             )
 
         if not crop.detected or crop.image is None:

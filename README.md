@@ -383,11 +383,11 @@ cd gateway && ./mvnw test
 # XAI narrative engine (including real ONNX adapter, factual guard, rules)
 .venv/bin/python -m pytest xai_narrative/tests -q
 
-# Frontend — 73 tests (transport, sessions, contracts, authenticated history, displayed provenance)
+# Frontend — 75 tests (transport, sessions, contracts, authenticated history, displayed provenance)
 cd frontend && npm test && npm run typecheck && npm run lint && npm run build
 ```
 
-The contribution was validated with 73 frontend tests, 295 Python tests (5 skipped),
+The contribution was validated with 75 frontend tests, 298 Python tests (5 skipped),
 and 66 gateway tests. The frontend also passed strict TypeScript
 checking, a production build, and offline browser checks of the landing page.
 Desktop and 390px mobile layouts were inspected; navigation, preview tabs,
