@@ -1,0 +1,73 @@
+# Caddy 2 Production TLS & Reverse Proxy Configuration
+# Real-Time Driver Fatigue Monitoring & Explainability Platform
+
+{
+    # Global options
+    email admin@example.com
+    admin off
+}
+
+# Replace :443 with your domain name (e.g. fatigue-monitor.example.com) for automatic Let's Encrypt TLS
+:443 {
+    # TLS configuration: auto-tls with modern cipher suites and HTTP/2 + HTTP/3
+    tls internal  # In local dev/staging: self-signed CA. In prod, omit 'internal' for automatic ACME.
+
+    # Security headers
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:;"
+    }
+
+    # Compression
+    encode gzip zstd
+
+    # Java Gateway (Video Ingestion & Real-Time Orchestration)
+    handle /ws/video* {
+        reverse_proxy localhost:8080 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+    handle /api/* {
+        reverse_proxy localhost:8080 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+        }
+    }
+
+    # XAI Narrative Engine (WebSocket & History / Auth REST API)
+    handle /ws/* {
+        reverse_proxy localhost:8100 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+        }
+    }
+    handle /v1/* {
+        reverse_proxy localhost:8100 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+        }
+    }
+
+    # Vision Service Direct APIs
+    handle /vision/* {
+        uri strip_prefix /vision
+        reverse_proxy localhost:8000 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+        }
+    }
+
+    # Frontend Dashboard (Vite dev server or static distribution)
+    handle {
+        reverse_proxy localhost:5173 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+        }
+    }
+}

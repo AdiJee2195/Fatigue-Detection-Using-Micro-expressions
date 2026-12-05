@@ -131,3 +131,32 @@ def resolve_host(env: Optional[Mapping[str, str]] = None) -> str:
         if raw is not None and str(raw).strip():
             return str(raw).strip()
     return DEFAULT_HOST
+
+
+def load_env_file(path: Optional[str] = None) -> None:
+    """Load key-value pairs from .env into os.environ if not already set."""
+    if path is None:
+        candidates = [
+            os.path.join(os.getcwd(), ".env"),
+            os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".env")),
+            os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".env")),
+        ]
+        for c in candidates:
+            if os.path.isfile(c):
+                path = c
+                break
+    if not path or not os.path.isfile(path):
+        return
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip("'\"")
+                if k and k not in os.environ:
+                    os.environ[k] = v
+    except Exception:
+        pass

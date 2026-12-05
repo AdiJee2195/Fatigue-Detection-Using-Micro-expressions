@@ -69,15 +69,46 @@ class MediaPipeFaceDetector:
     name = "mediapipe"
     source = FaceSource.MEDIAPIPE
 
-    def __init__(self, min_confidence: float = 0.5) -> None:
+    def __init__(self, min_confidence: float = 0.5, model_path: Optional[str] = None) -> None:
         self._detector = None
+        self._is_tasks = False
+        self._mp = None
+
+        # 1. Try MediaPipe Tasks API first (modern MediaPipe >= 0.10)
         try:
             import mediapipe as mp
-            self._detector = mp.solutions.face_detection.FaceDetection(
-                model_selection=1, min_detection_confidence=min_confidence
-            )
-        except Exception as e:  # pragma: no cover - optional dependency
-            log.debug("mediapipe face detection unavailable: %s", e)
+            from mediapipe.tasks import python
+            from mediapipe.tasks.python import vision
+            from .paths import resolve_landmarker_model_path
+
+            m_path = resolve_landmarker_model_path(model_path)
+            if m_path:
+                base_options = python.BaseOptions(model_asset_path=m_path)
+                options = vision.FaceLandmarkerOptions(
+                    base_options=base_options,
+                    output_face_blendshapes=False,
+                    output_facial_transformation_matrixes=False,
+                    num_faces=1,
+                    min_face_detection_confidence=min_confidence,
+                )
+                self._detector = vision.FaceLandmarker.create_from_options(options)
+                self._mp = mp
+                self._is_tasks = True
+                log.info("MediaPipeFaceDetector initialized with Tasks FaceLandmarker (%s)", m_path)
+        except Exception as e:
+            log.debug("MediaPipe Tasks FaceLandmarker unavailable: %s", e)
+
+        # 2. Fall back to legacy solutions API if Tasks is not available
+        if self._detector is None:
+            try:
+                import mediapipe as mp
+                if hasattr(mp, "solutions") and hasattr(mp.solutions, "face_detection"):
+                    self._detector = mp.solutions.face_detection.FaceDetection(
+                        model_selection=1, min_detection_confidence=min_confidence
+                    )
+                    self._is_tasks = False
+            except Exception as e:  # pragma: no cover - optional dependency
+                log.debug("mediapipe face detection unavailable: %s", e)
 
     @property
     def available(self) -> bool:
@@ -87,13 +118,25 @@ class MediaPipeFaceDetector:
         if self._detector is None:
             return None
         height, width = rgb.shape[:2]
-        result = self._detector.process(rgb)
-        detections = getattr(result, "detections", None)
-        if not detections:
-            return None
-        box = detections[0].location_data.relative_bounding_box
-        return (box.xmin * width, box.ymin * height,
-                (box.xmin + box.width) * width, (box.ymin + box.height) * height)
+        if self._is_tasks:
+            import numpy as np
+            arr = np.ascontiguousarray(rgb, dtype=np.uint8)
+            mp_img = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=arr)
+            result = self._detector.detect(mp_img)
+            if not result or not result.face_landmarks or len(result.face_landmarks) == 0:
+                return None
+            lms = result.face_landmarks[0]
+            xs = [lm.x * width for lm in lms]
+            ys = [lm.y * height for lm in lms]
+            return (min(xs), min(ys), max(xs), max(ys))
+        else:
+            result = self._detector.process(rgb)
+            detections = getattr(result, "detections", None)
+            if not detections:
+                return None
+            box = detections[0].location_data.relative_bounding_box
+            return (box.xmin * width, box.ymin * height,
+                    (box.xmin + box.width) * width, (box.ymin + box.height) * height)
 
 
 class OpenCvHaarFaceDetector:
@@ -106,12 +149,13 @@ class OpenCvHaarFaceDetector:
         self._cv2 = None
         self._cascade = None
         try:
+            import os
             import cv2
-            cascade = cv2.CascadeClassifier(
-                cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-            )
-            if not cascade.empty():
-                self._cv2, self._cascade = cv2, cascade
+            xml_path = getattr(cv2.data, "haarcascades", "") + "haarcascade_frontalface_default.xml"
+            if os.path.isfile(xml_path):
+                cascade = cv2.CascadeClassifier(xml_path)
+                if not cascade.empty():
+                    self._cv2, self._cascade = cv2, cascade
         except Exception as e:  # pragma: no cover - optional dependency
             log.debug("opencv face detection unavailable: %s", e)
 

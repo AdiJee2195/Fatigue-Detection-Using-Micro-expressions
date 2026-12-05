@@ -88,6 +88,28 @@ class OrchestrationServiceTest {
         assertEquals(1_700_000_000.0, service.nextTimestamp(SESSION, 1_700_000_000_000L), 1e-9);
     }
 
+    @Test
+    void handlesMalformedAbsentAndFutureTimestampsWithSanitization() {
+        long mockServerNow = 1_700_000_050_000L; // 1,700,000,050.0 seconds
+
+        // Missing (0L)
+        double absent = service.nextTimestamp(SESSION, 0L, mockServerNow);
+        assertEquals(1_700_000_050.0, absent, 1e-5);
+
+        // Negative (-500L)
+        double negative = service.nextTimestamp(SESSION, -500L, mockServerNow);
+        assertEquals(1_700_000_050.001, negative, 1e-5);
+
+        // Absurd future (> 24h ahead: e.g. 5 days ahead) clamped to server now, then monotonic
+        long absurdFuture = mockServerNow + (5L * 86_400_000L);
+        double clampedFuture = service.nextTimestamp(SESSION, absurdFuture, mockServerNow);
+        assertEquals(1_700_000_050.002, clampedFuture, 1e-5);
+
+        // Out-of-order stale frame: clamped to previous + epsilon
+        double stale = service.nextTimestamp(SESSION, 1_600_000_000_000L, mockServerNow);
+        assertEquals(1_700_000_050.003, stale, 1e-5);
+    }
+
     // ---- pipeline behaviour --------------------------------------------------
 
     @Test
@@ -105,17 +127,49 @@ class OrchestrationServiceTest {
         assertEquals("telemetry", sent.get("type").asText());
         assertEquals(SESSION, sent.get("sessionId").asText());
         assertEquals(0.10, sent.get("payload").get("risk_score").asDouble(), 1e-9);
+        assertEquals(1_700_000_000.0, sent.get("payload").get("ts").asDouble(), 1e-9);
+        assertEquals(1_700_000_000_000L, sent.get("payload").get("client_timestamp").asLong());
         assertTrue(sent.get("timestamp").asLong() > 0, "the envelope carries a gateway timestamp");
 
         ArgumentCaptor<TelemetryFrame> frames = ArgumentCaptor.forClass(TelemetryFrame.class);
         Mockito.verify(narrativeBridge).offer(Mockito.eq(SESSION), frames.capture());
         TelemetryFrame frame = frames.getValue();
         assertEquals(1_700_000_000.0, frame.getTs(), 1e-9);
+        assertEquals(1_700_000_000_000L, frame.getClientTimestamp());
         assertEquals(1, frame.getFrameId());
         assertEquals(0.05, frame.getClassProbs().get("microsleep"), 1e-9);
 
+        // Crucial regression check: Browser and Narrative Bridge received IDENTICAL normalized timestamp
+        assertEquals(sent.get("payload").get("ts").asDouble(), frame.getTs(), 1e-9);
+
         assertEquals(1, metrics.getFramesProcessed());
         assertEquals(0, metrics.getFramesDropped());
+    }
+
+    @Test
+    void regressionBrowserAndXaiTimestampEquivalenceNeverDesync() throws Exception {
+        // Reproduce scenario where vision service returns arbitrary initial ts (e.g. 42.0)
+        InferenceResult initialResult = fakeResult();
+        initialResult.setTs(42.0); // advisory / unnormalized
+        Mockito.when(visionClient.analyzeFrame(Mockito.any(FrameRequest.class)))
+                .thenReturn(Mono.just(initialResult));
+
+        long clientCaptureMs = 1_700_000_500_123L;
+        service.processFrame(SESSION, frame(clientCaptureMs), System.currentTimeMillis(), new AtomicBoolean(), null);
+
+        ArgumentCaptor<String> envelopes = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(sessionRegistry).sendToSession(Mockito.eq(SESSION), envelopes.capture());
+        JsonNode sent = new ObjectMapper().readTree(envelopes.getValue());
+        double browserTs = sent.get("payload").get("ts").asDouble();
+
+        ArgumentCaptor<TelemetryFrame> frames = ArgumentCaptor.forClass(TelemetryFrame.class);
+        Mockito.verify(narrativeBridge).offer(Mockito.eq(SESSION), frames.capture());
+        double xaiTs = frames.getValue().getTs();
+
+        // Both MUST be normalized to ~1_700_000_500.123
+        assertEquals(1_700_000_500.123, browserTs, 1e-9);
+        assertEquals(1_700_000_500.123, xaiTs, 1e-9);
+        assertEquals(browserTs, xaiTs, 1e-9, "Browser and XAI timestamps must be identical");
     }
 
     @Test
@@ -201,6 +255,28 @@ class OrchestrationServiceTest {
         assertEquals("telemetry", sent.get("type").asText(),
                 "a narrative failure must not turn a good frame into a telemetry_error");
         assertEquals(1, metrics.getFramesProcessed());
+    }
+
+    @Test
+    void processBinaryFrameProcessesAndPublishesTelemetry() throws Exception {
+        Mockito.when(visionClient.analyzeBinaryFrame(Mockito.any(byte[].class), Mockito.eq(SESSION), Mockito.anyLong(), Mockito.anyString()))
+                .thenReturn(Mono.just(fakeResult()));
+
+        byte[] jpegBytes = new byte[]{ (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46 };
+        AtomicBoolean inFlight = new AtomicBoolean(true);
+        FrameMetrics metrics = new FrameMetrics();
+
+        service.processBinaryFrame(SESSION, jpegBytes, 1_700_000_000_000L, "image/jpeg",
+                System.currentTimeMillis(), inFlight, metrics);
+
+        assertFalse(inFlight.get(), "in-flight flag must be cleared when binary frame finishes");
+        assertEquals(1, metrics.getFramesProcessed());
+
+        ArgumentCaptor<String> envelopes = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(sessionRegistry, Mockito.times(1)).sendToSession(Mockito.eq(SESSION), envelopes.capture());
+        JsonNode sent = new ObjectMapper().readTree(envelopes.getValue());
+        assertEquals("telemetry", sent.get("type").asText());
+        assertEquals(SESSION, sent.get("sessionId").asText());
     }
 
     // ---- fixtures ------------------------------------------------------------

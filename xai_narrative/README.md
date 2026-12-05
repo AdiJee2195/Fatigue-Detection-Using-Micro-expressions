@@ -66,7 +66,7 @@ Append `narrative_chunk.text` as it streams, then **replace** the panel text wit
 Show a small badge when `source != "llm"`.
 
 ### Abhishek — deployment
-`Dockerfile` + `docker-compose.snippet.yml` (service + Ollama). First run: `ollama pull llama3.1:8b`.
+`Dockerfile` + root `docker-compose.yml` (service + optional Ollama/Groq). First run for Ollama: `ollama pull llama3.1:8b`.
 
 ## MCP server
 `python -m fatigue_xai.mcp_server` (stdio) or `--transport http` (:8200).

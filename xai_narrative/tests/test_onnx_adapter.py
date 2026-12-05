@@ -1,7 +1,7 @@
 import os, numpy as np, pytest
-from fatigue_xai.cv_adapter import OnnxFatigueModel, preprocess_face_crop
+from fatigue_xai.cv_adapter import OnnxFatigueModel, preprocess_face_crop, resolve_onnx_model_path
 
-ONNX = os.getenv("FATIGUE_ONNX", "models/efficientnet_fatigue.onnx")
+ONNX = resolve_onnx_model_path()
 pytestmark = pytest.mark.skipif(not os.path.exists(ONNX), reason="set FATIGUE_ONNX to run (needs .onnx + .onnx.data)")
 
 

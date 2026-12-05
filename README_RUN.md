@@ -66,9 +66,10 @@ npm install
 npm run dev            # http://localhost:5173
 ```
 
-It opens in **demo mode** (no camera, no model) and shows a **DEMO / SYNTHETIC** badge.
-Click *Start camera* to stream real frames; the badge only becomes **LIVE VISION** when the
-telemetry itself reports `mode: "onnx"`.
+The landing page opens first. Enter the workspace and choose **Demo mode** to
+explore synthetic signals, or **Start camera** to stream real frames. Inputs stay
+stopped until you choose. The **LIVE VISION** badge requires telemetry reporting
+live inference and the corresponding signal provenance.
 
 To point it at another gateway without a rebuild:
 `http://localhost:5173/?gateway=ws://other-host:8080&session=operator-042`.

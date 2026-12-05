@@ -82,7 +82,11 @@ def build_response(*, ts: float, class_probs: Mapping[str, float], p_fatigue: fl
                    ear: Optional[float], au: Optional[Mapping[str, float]],
                    face_detected: bool, illumination: Optional[float],
                    mode: str,
+                   ear_left: Optional[float] = None,
+                   ear_right: Optional[float] = None,
                    rppg_bpm: Optional[float] = None,
+                   rppg_quality: Optional[float] = None,
+                   temporal_features: Optional[Mapping[str, Any]] = None,
                    inference_latency_ms: float = 0.0,
                    status: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
     """Assemble one telemetry row.
@@ -92,15 +96,19 @@ def build_response(*, ts: float, class_probs: Mapping[str, float], p_fatigue: fl
     FACS scale (mixing the two up is the easiest way to break the rule engine).
     """
     au_values = {str(k): float(v) for k, v in (au or {}).items()}
-    return {
+    resp = {
         "ts": round(float(ts), 3),
         "class_probs": {str(k): float(v) for k, v in class_probs.items()},
         "p_fatigue": round(float(p_fatigue), 4),
         "ear": None if ear is None else round(float(ear), 4),
+        "ear_left": None if ear_left is None else round(float(ear_left), 4),
+        "ear_right": None if ear_right is None else round(float(ear_right), 4),
         "au": {k: round(v, 3) for k, v in au_values.items()},
         "face_detected": bool(face_detected),
         "illumination": None if illumination is None else round(float(illumination), 4),
         "rppg_bpm": None if rppg_bpm is None else float(rppg_bpm),
+        "rppg_quality": None if rppg_quality is None else round(float(rppg_quality), 2),
+        "temporal_features": dict(temporal_features) if temporal_features is not None else {},
         "risk_score": round(float(p_fatigue), 4),
         "au_intensities": {k: round(min(1.0, max(0.0, v / AU_MAX)), 3) for k, v in au_values.items()},
         "active_aus": {k: bool(v >= AU_ACTIVE_THRESHOLD) for k, v in au_values.items()},
@@ -109,6 +117,7 @@ def build_response(*, ts: float, class_probs: Mapping[str, float], p_fatigue: fl
         "mode_class": mode_class(mode),
         "signal_status": dict(status) if status is not None else {},
     }
+    return resp
 
 
 def no_face_response(ts: float, mode: str = MODE_STUB, latency_ms: float = 0.0,

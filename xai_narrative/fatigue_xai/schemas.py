@@ -50,8 +50,12 @@ class FrameTelemetry(BaseModel):
     class_probs: Dict[str, float]
     p_fatigue: Optional[float] = Field(None, ge=0.0, le=1.0)
     ear: Optional[float] = Field(None, ge=0.0, le=1.0, description="Eye Aspect Ratio")
+    ear_left: Optional[float] = Field(None, ge=0.0, le=1.0, description="Left Eye Aspect Ratio")
+    ear_right: Optional[float] = Field(None, ge=0.0, le=1.0, description="Right Eye Aspect Ratio")
     au: Dict[str, float] = Field(default_factory=dict, description="FACS AU intensity 0-5, e.g. {'AU4': 2.1}")
     rppg_bpm: Optional[float] = Field(None, ge=20, le=250)
+    rppg_quality: Optional[float] = Field(None, description="Quality / SNR metric for rPPG")
+    temporal_features: Optional[Dict[str, float]] = Field(None, description="Rolling window temporal features")
     face_detected: bool = True
     illumination: Optional[float] = Field(None, ge=0.0, le=1.0, description="Mean face-ROI luminance 0-1")
 

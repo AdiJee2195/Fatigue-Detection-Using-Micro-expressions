@@ -65,6 +65,8 @@ export interface Telemetry {
   class_probs?: Record<string, number>;
   /** Eye Aspect Ratio; null when no provider can measure it. */
   ear?: number | null;
+  ear_left?: number | null;
+  ear_right?: number | null;
   /** FACS intensity 0-5. */
   au?: Record<string, number>;
   face_detected?: boolean;
@@ -72,6 +74,16 @@ export interface Telemetry {
   illumination?: number | null;
   /** null until a real rPPG stage exists — the guard rejects ungrounded mentions. */
   rppg_bpm?: number | null;
+  rppg_quality?: number | null;
+  temporal_features?: {
+    perclos?: number;
+    blink_rate_bpm?: number;
+    mean_blink_duration_ms?: number;
+    microsleep_count?: number;
+    yawn_frequency_bpm?: number;
+    trend_slope?: number;
+    window_duration_s?: number;
+  } | null;
   risk_score?: number;
   /** The same AU values normalised to 0-1, for gauges. */
   au_intensities?: Record<string, number>;

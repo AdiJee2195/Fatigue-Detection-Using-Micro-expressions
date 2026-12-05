@@ -36,6 +36,12 @@ public class TelemetryFrame {
 
     private Double ear;
 
+    @JsonProperty("ear_left")
+    private Double earLeft;
+
+    @JsonProperty("ear_right")
+    private Double earRight;
+
     /** FACS intensity 0-5. */
     private Map<String, Double> au;
 
@@ -47,8 +53,18 @@ public class TelemetryFrame {
     @JsonProperty("rppg_bpm")
     private Double rppgBpm;
 
+    @JsonProperty("rppg_quality")
+    private Double rppgQuality;
+
+    @JsonProperty("temporal_features")
+    private Map<String, Object> temporalFeatures;
+
     @JsonProperty("frame_id")
     private long frameId;
+
+    /** Original client timestamp (epoch millis) when frame was captured in browser. */
+    @JsonProperty("client_timestamp")
+    private Long clientTimestamp;
 
     /**
      * Pipeline identity, relayed verbatim: {@code stub} or {@code onnx}.
@@ -90,11 +106,16 @@ public class TelemetryFrame {
                 .classProbs(result.getClassProbs())
                 .pFatigue(result.getPFatigue())
                 .ear(result.getEar())
+                .earLeft(result.getEarLeft())
+                .earRight(result.getEarRight())
                 .au(result.getAu())
                 .faceDetected(result.getFaceDetected() == null ? Boolean.TRUE : result.getFaceDetected())
                 .illumination(result.getIllumination())
                 .rppgBpm(result.getRppgBpm())
+                .rppgQuality(result.getRppgQuality())
+                .temporalFeatures(result.getTemporalFeatures())
                 .frameId(frameId)
+                .clientTimestamp(result.getClientTimestamp())
                 .mode(result.getMode())
                 .modeClass(result.getModeClass())
                 .signalStatus(result.getSignalStatus())

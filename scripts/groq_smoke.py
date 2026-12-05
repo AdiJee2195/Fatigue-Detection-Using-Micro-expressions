@@ -34,14 +34,16 @@ from __future__ import annotations
 
 import asyncio
 import os
-import sys
 from pathlib import Path
+import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "xai_narrative"))
 
-from fatigue_xai.config import ConfigError  # noqa: E402
+from fatigue_xai.config import ConfigError, load_env_file  # noqa: E402
 from fatigue_xai.guard import validate  # noqa: E402
 from fatigue_xai.llm import ErrorKind, GroqClient, LLMError  # noqa: E402
+
+load_env_file()
 from fatigue_xai.narrative import SOURCE_FALLBACK, SOURCE_LLM, NarrativeService  # noqa: E402
 from fatigue_xai.prompt import facts_view  # noqa: E402
 from fatigue_xai.rules import FacsRuleEngine  # noqa: E402

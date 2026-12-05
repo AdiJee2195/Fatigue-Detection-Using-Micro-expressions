@@ -9,3 +9,5 @@ pytest>=8
 # optional, only to run the real ONNX model through cv_adapter.OnnxFatigueModel:
 onnxruntime>=1.17
 pillow>=10
+groq>=0.11
+pyjwt>=2.8

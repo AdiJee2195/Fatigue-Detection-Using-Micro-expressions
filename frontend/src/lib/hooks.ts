@@ -27,7 +27,11 @@ export function useNow(intervalMs = 1_000): number {
  * rather than what we asked for — if the browser throttles a background tab, the
  * measured rate drops, and the dashboard must show that instead of the target.
  */
-export function useRate(counter: number, windowMs = 4_000, sampleMs = 1_000): number | null {
+export function useRate(
+  counter: number,
+  windowMs = 4_000,
+  sampleMs = 1_000,
+): number | null {
   const samples = useRef<Array<{ t: number; v: number }>>([]);
   const counterRef = useRef(counter);
   const [rate, setRate] = useState<number | null>(null);
@@ -87,4 +91,22 @@ export function useSinceChange<T>(value: T): number {
     }
   }, [value]);
   return since;
+}
+
+/** Keep both native graphics and their controls aligned with the device preference. */
+export function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReduced(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return reduced;
 }

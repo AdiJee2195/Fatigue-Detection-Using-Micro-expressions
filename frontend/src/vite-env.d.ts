@@ -9,6 +9,10 @@
  * work in a fresh clone.
  */
 interface ImportMetaEnv {
+  /** Vision-service HTTP base used by system diagnostics. */
+  readonly VITE_VISION_HTTP?: string;
+  /** Explanation-service HTTP base used by history, authentication, and diagnostics. */
+  readonly VITE_XAI_HTTP?: string;
   /** Gateway WebSocket base, e.g. `ws://localhost:8080`. */
   readonly VITE_GATEWAY_WS?: string;
   /** Default session id. Precedence: `?session=` > remembered id > this > generated. */

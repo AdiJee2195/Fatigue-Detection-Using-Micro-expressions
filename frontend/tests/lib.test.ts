@@ -127,3 +127,18 @@ describe('contract decoding', () => {
     expect(unwrapAssessment('nope')).toBeNull();
   });
 });
+
+describe('session isolation and sanitization', () => {
+  it('sanitizes valid and invalid session ids', async () => {
+    const { sanitizeSessionId } = await import('../src/lib/sessionId');
+    expect(sanitizeSessionId('op-123456')).toBe('op-123456');
+    expect(sanitizeSessionId('session.valid_1-2')).toBe('session.valid_1-2');
+    expect(sanitizeSessionId('invalid/path/traversal')).toBeNull();
+    expect(sanitizeSessionId('bad session space')).toBeNull();
+    expect(sanitizeSessionId('')).toBeNull();
+    expect(sanitizeSessionId(null)).toBeNull();
+    expect(sanitizeSessionId('  operator-1  ')).toBe('operator-1');
+    expect(sanitizeSessionId('a'.repeat(64))).toBe('a'.repeat(64));
+    expect(sanitizeSessionId('a'.repeat(65))).toBeNull();
+  });
+});

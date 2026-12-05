@@ -322,6 +322,9 @@ class ScriptedLLM(_Tracked):
             yield " ".join(words[i:i + self.chunk_words]) + (" " if i + self.chunk_words < len(words) else "")
 
 
+_UNSET = object()
+
+
 class GroqClient(_Tracked):
     """Groq's OpenAI-compatible chat-completions API.
 
@@ -343,12 +346,12 @@ class GroqClient(_Tracked):
     set up" and "Groq is down", and neither may stop a monitoring session.
     """
 
-    def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None,
+    def __init__(self, api_key: Any = _UNSET, model: Any = _UNSET,
                  base_url: Optional[str] = None, timeout_s: Optional[float] = None,
                  max_tokens: Optional[int] = None, seed: int = 42, transport=None,
                  max_attempts: int = 2):
-        self.api_key = api_key if api_key is not None else os.getenv("GROQ_API_KEY", "")
-        self.model = model if model is not None else os.getenv("GROQ_MODEL")
+        self.api_key = os.getenv("GROQ_API_KEY", "") if api_key is _UNSET else (api_key or "")
+        self.model = os.getenv("GROQ_MODEL") if model is _UNSET else model
         self.base_url = (base_url or os.getenv("GROQ_BASE_URL") or GROQ_DEFAULT_BASE_URL).rstrip("/")
         self.timeout_s = float(
             timeout_s if timeout_s is not None

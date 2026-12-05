@@ -7,15 +7,17 @@ import com.fatiguedetect.gateway.service.OrchestrationService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
-import org.springframework.web.socket.handler.TextWebSocketHandler;
+import org.springframework.web.socket.handler.AbstractWebSocketHandler;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 
 import java.net.URI;
 import java.net.URLDecoder;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
@@ -25,14 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * WebSocket handler for incoming video frames.
- *
- * Why TextWebSocketHandler (not Binary)?
- * Frames arrive as JSON-wrapped base64 strings: { "frame": "<b64>", "timestamp": 123 }.
- * Using TextWebSocketHandler lets us use Jackson for deserialization directly.
- * If we switch to raw binary frames later, we swap this for BinaryWebSocketHandler
- * and decode bytes ourselves — the rest of the pipeline (backpressure, orchestration)
- * stays identical.
+ * WebSocket handler for incoming video frames (Text JSON and Binary transport).
  *
  * Backpressure: if the vision service is still processing a frame when a new one
  * arrives, the new frame is dropped (never queued) so the client is always
@@ -40,7 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 @Slf4j
 @Component
-public class VideoWebSocketHandler extends TextWebSocketHandler {
+public class VideoWebSocketHandler extends AbstractWebSocketHandler {
 
     /**
      * 1008 POLICY_VIOLATION with an explicit reason, used when a second connection
@@ -246,6 +241,68 @@ public class VideoWebSocketHandler extends TextWebSocketHandler {
         // so a disconnecting client does not leave a vision call running.
         Disposable call = orchestrationService.processFrame(
                 sessionId, frame, ingestTimestamp, inFlightFlag, metrics);
+        dispose(inFlightCalls.put(sessionId, call));
+    }
+
+    @Override
+    protected void handleBinaryMessage(WebSocketSession session, BinaryMessage message) {
+        String sessionId = extractSessionId(session);
+        if (sessionId == null) {
+            return;
+        }
+
+        sessionRegistry.touch(sessionId, clock());
+
+        ByteBuffer buffer = message.getPayload();
+        if (buffer == null || buffer.remaining() < 9) {
+            log.warn("sessionId={} binary frame too short (min 9 bytes required)", sessionId);
+            return;
+        }
+
+        if (buffer.remaining() > maxFrameBytes) {
+            log.warn("sessionId={} binary frame rejected: {} bytes exceeds max_frame_bytes={}",
+                    sessionId, buffer.remaining(), maxFrameBytes);
+            return;
+        }
+
+        FrameMetrics metrics = metricsMap.get(sessionId);
+        if (metrics != null) {
+            metrics.recordReceived();
+        }
+
+        // Protocol header: 8 bytes epoch timestamp (ms) + 1 byte format flag (0x01=JPEG, 0x02=PNG)
+        long clientTimestamp = buffer.getLong();
+        byte formatFlag = buffer.get();
+        String format = (formatFlag == 0x02) ? "image/png" : "image/jpeg";
+
+        byte[] imageBytes = new byte[buffer.remaining()];
+        buffer.get(imageBytes);
+
+        // --- Backpressure gate ---
+        AtomicBoolean inFlightFlag = inFlight.computeIfAbsent(sessionId, k -> new AtomicBoolean(false));
+        if (!inFlightFlag.compareAndSet(false, true)) {
+            int drops = consecutiveDrops.computeIfAbsent(sessionId, k -> new AtomicInteger(0))
+                    .incrementAndGet();
+            if (metrics != null) {
+                metrics.recordDropped();
+            }
+            if (drops <= warnAfterDrops) {
+                log.debug("sessionId={} binary frame_ts={} dropped=true consecutive_drops={}",
+                        sessionId, clientTimestamp, drops);
+            } else if (drops == warnAfterDrops + 1) {
+                log.warn("sessionId={} binary frame dropped count exceeded {}, suppressing DEBUG logs",
+                        sessionId, warnAfterDrops);
+            }
+            return;
+        }
+
+        consecutiveDrops.computeIfAbsent(sessionId, k -> new AtomicInteger(0)).set(0);
+        long ingestTimestamp = System.currentTimeMillis();
+        log.debug("sessionId={} binary frame_ts={} dropped=false ingest_ts={}",
+                sessionId, clientTimestamp, ingestTimestamp);
+
+        Disposable call = orchestrationService.processBinaryFrame(
+                sessionId, imageBytes, clientTimestamp, format, ingestTimestamp, inFlightFlag, metrics);
         dispose(inFlightCalls.put(sessionId, call));
     }
 

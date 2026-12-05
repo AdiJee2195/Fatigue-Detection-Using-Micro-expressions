@@ -94,15 +94,18 @@ public class OrchestrationService {
                         return;
                     }
 
-                    // 1. Telemetry straight back to the client.
+                    // 1. Normalize the timestamp FIRST before publishing to any consumer.
+                    //    Guarantees strict monotonicity per session and canonical UTC epoch seconds.
+                    double normalizedTs = nextTimestamp(sessionId, frame.getClientTimestamp());
+                    result.setTs(normalizedTs);
+                    if (frame.getClientTimestamp() > 0) {
+                        result.setClientTimestamp(frame.getClientTimestamp());
+                    }
+
+                    // 2. Telemetry to the client with normalized timestamp.
                     sendEnvelope(sessionId, WebSocketEnvelope.telemetry(sessionId, result));
 
-                    // 2. Same frame offered to the narrative engine, with a
-                    //    strictly-increasing epoch-seconds timestamp.
-                    //    NOTE: the vision service's own `ts` field is ADVISORY only — the
-                    //    gateway always overwrites it here, because only the gateway can
-                    //    guarantee monotonicity per session (client clocks are untrusted).
-                    result.setTs(nextTimestamp(sessionId, frame.getClientTimestamp()));
+                    // 3. Same frame offered to the narrative engine with identical normalized timestamp.
                     long frameId = frameCounters
                             .computeIfAbsent(sessionId, k -> new AtomicLong())
                             .incrementAndGet();
@@ -129,6 +132,59 @@ public class OrchestrationService {
     }
 
     /**
+     * Processes a single binary frame (8-byte timestamp + 1-byte format + raw image bytes).
+     */
+    public Disposable processBinaryFrame(String sessionId, byte[] imageBytes,
+                                         long clientTimestamp, String format,
+                                         long ingestTimestamp, AtomicBoolean inFlightFlag,
+                                         FrameMetrics metrics) {
+        health.recordFrameIngested();
+
+        return visionClient.analyzeBinaryFrame(imageBytes, sessionId, clientTimestamp, format)
+                .doOnSuccess(result -> {
+                    long latencyMs = System.currentTimeMillis() - ingestTimestamp;
+                    log.info("sessionId={} frame_ts={} latency_ms={} dropped=false binary=true",
+                            sessionId, clientTimestamp, latencyMs);
+                    health.recordVisionSuccess();
+
+                    if (metrics != null) {
+                        metrics.recordProcessed(latencyMs);
+                    }
+                    if (result == null) {
+                        return;
+                    }
+
+                    double normalizedTs = nextTimestamp(sessionId, clientTimestamp);
+                    result.setTs(normalizedTs);
+                    if (clientTimestamp > 0) {
+                        result.setClientTimestamp(clientTimestamp);
+                    }
+
+                    sendEnvelope(sessionId, WebSocketEnvelope.telemetry(sessionId, result));
+
+                    long frameId = frameCounters
+                            .computeIfAbsent(sessionId, k -> new AtomicLong())
+                            .incrementAndGet();
+                    try {
+                        narrativeBridge.offer(sessionId, TelemetryFrame.from(result, frameId));
+                    } catch (Exception e) {
+                        log.warn("sessionId={} frame_ts={} narrative hand-off failed: {}",
+                                sessionId, clientTimestamp, e.getMessage());
+                    }
+                })
+                .doOnError(e -> {
+                    long latencyMs = System.currentTimeMillis() - ingestTimestamp;
+                    log.warn("sessionId={} frame_ts={} latency_ms={} error={}",
+                            sessionId, clientTimestamp, latencyMs, e.getMessage());
+                    String reason = classifyError(e);
+                    health.recordVisionFailure(reason);
+                    sendEnvelope(sessionId, WebSocketEnvelope.telemetryError(sessionId, reason));
+                })
+                .doFinally(signal -> inFlightFlag.set(false))
+                .subscribe(v -> { }, e -> { });
+    }
+
+    /**
      * Converts the client's epoch-millisecond timestamp to epoch seconds and
      * guarantees the result is strictly greater than the previous value for
      * this session.
@@ -140,13 +196,38 @@ public class OrchestrationService {
      *
      * Package-private so it can be unit tested directly.
      */
+    /**
+     * Converts the client's epoch-millisecond timestamp to canonical UTC epoch seconds and
+     * guarantees the result is strictly greater than the previous value for this session.
+     *
+     * <p>Contract:
+     * 1. Monotonicity: Every emitted timestamp is strictly greater than the previous one for the session.
+     * 2. Canonical UTC: Representations are epoch seconds with sub-millisecond precision.
+     * 3. Sanitisation: Missing (<= 0), malformed (NaN, infinite), or absurd future timestamps
+     *    (> 24 hours ahead of gateway wall clock) fall back to the gateway's UTC wall clock.
+     * 4. Out-of-order / Stale: Clamped to (previous + TS_EPSILON) to prevent session corruption.
+     *
+     * Package-private so it can be unit tested directly.
+     */
     double nextTimestamp(String sessionId, long clientTimestampMs) {
+        return nextTimestamp(sessionId, clientTimestampMs, System.currentTimeMillis());
+    }
+
+    double nextTimestamp(String sessionId, long clientTimestampMs, long serverWallClockMs) {
+        double serverWallClockSec = serverWallClockMs / 1000.0;
         double candidate = clientTimestampMs / 1000.0;
-        if (!Double.isFinite(candidate) || candidate <= 0.0) {
-            candidate = System.currentTimeMillis() / 1000.0;
-        }
-        return lastTs.merge(sessionId, candidate,
-                (previous, next) -> next > previous ? next : previous + TS_EPSILON);
+
+        // Missing, non-positive, NaN, infinite, or absurd future (> 24h ahead of server UTC)
+        final double normalizedCandidate = (!Double.isFinite(candidate) || candidate <= 0.0 || candidate > serverWallClockSec + 86400.0)
+                ? serverWallClockSec
+                : candidate;
+
+        return lastTs.compute(sessionId, (k, previous) -> {
+            if (previous == null) {
+                return normalizedCandidate;
+            }
+            return normalizedCandidate > previous ? normalizedCandidate : previous + TS_EPSILON;
+        });
     }
 
     /** Drops per-session state. Called when the client disconnects. */

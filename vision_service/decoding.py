@@ -48,31 +48,37 @@ class PillowFrameDecoder:
     def __init__(self, max_base64_bytes: int = DEFAULT_MAX_BASE64_BYTES) -> None:
         self.max_base64_bytes = max_base64_bytes
 
-    def decode(self, frame_b64: str) -> Any:
+    def decode(self, frame_b64: str | bytes) -> Any:
         if not frame_b64:
             raise ImageDecodeError("empty frame")
 
-        # Strip a data: URL prefix if a client forgot to. The contract says not to
-        # send one, but tolerating it is cheaper than rejecting a usable frame.
-        payload = frame_b64.strip()
-        if payload.startswith("data:"):
-            comma = payload.find(",")
-            if comma == -1:
-                raise ImageDecodeError("data: URL without a comma separator")
-            payload = payload[comma + 1:]
+        if isinstance(frame_b64, (bytes, bytearray)):
+            if len(frame_b64) > self.max_base64_bytes:
+                raise ImageDecodeError(
+                    f"binary frame of {len(frame_b64)} bytes exceeds limit"
+                )
+            raw = bytes(frame_b64)
+        else:
+            # Strip a data: URL prefix if a client forgot to.
+            payload = frame_b64.strip()
+            if payload.startswith("data:"):
+                comma = payload.find(",")
+                if comma == -1:
+                    raise ImageDecodeError("data: URL without a comma separator")
+                payload = payload[comma + 1:]
 
-        if len(payload) > self.max_base64_bytes:
-            raise ImageDecodeError(
-                f"frame payload of {len(payload)} chars exceeds the "
-                f"{self.max_base64_bytes} char limit"
-            )
+            if len(payload) > self.max_base64_bytes:
+                raise ImageDecodeError(
+                    f"frame payload of {len(payload)} chars exceeds the "
+                    f"{self.max_base64_bytes} char limit"
+                )
 
-        try:
-            raw = base64.b64decode(payload, validate=False)
-        except (binascii.Error, ValueError) as e:
-            raise ImageDecodeError(f"invalid base64: {e}") from e
-        if not raw:
-            raise ImageDecodeError("decoded payload is empty")
+            try:
+                raw = base64.b64decode(payload, validate=False)
+            except (binascii.Error, ValueError) as e:
+                raise ImageDecodeError(f"invalid base64: {e}") from e
+            if not raw:
+                raise ImageDecodeError("decoded payload is empty")
 
         try:
             from PIL import Image
