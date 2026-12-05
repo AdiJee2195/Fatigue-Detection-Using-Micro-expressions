@@ -47,8 +47,8 @@ export function TelemetryPanel({ telemetry }: TelemetryPanelProps) {
       title="Telemetry"
       aside={
         telemetry ? (
-          <Badge tone={telemetry.mode === 'onnx' ? 'live' : 'synthetic'}>
-            {telemetry.mode ?? 'mode unknown'}
+          <Badge tone={telemetry.mode_class === 'live' ? 'live' : telemetry.mode_class === 'synthetic' ? 'synthetic' : 'neutral'}>
+            {telemetry.mode_class ?? 'unknown provenance'}
           </Badge>
         ) : (
           <Badge tone="neutral">no data</Badge>
@@ -57,8 +57,7 @@ export function TelemetryPanel({ telemetry }: TelemetryPanelProps) {
     >
       {!telemetry ? (
         <p className="text-sm text-slate-400">
-          No telemetry has arrived yet. Nothing is shown rather than showing placeholder
-          numbers.
+          Signals appear here once frames have been processed.
         </p>
       ) : (
         <>
@@ -72,17 +71,33 @@ export function TelemetryPanel({ telemetry }: TelemetryPanelProps) {
             />
             <MetricRow
               label="Eye aspect ratio"
-              value={typeof telemetry.ear === 'number' ? formatNumber(telemetry.ear, 3) : NO_VALUE}
+              value={
+                typeof telemetry.ear === 'number'
+                  ? `${formatNumber(telemetry.ear, 3)}${
+                      typeof telemetry.ear_left === 'number' && typeof telemetry.ear_right === 'number'
+                        ? ` (L: ${formatNumber(telemetry.ear_left, 2)} | R: ${formatNumber(telemetry.ear_right, 2)})`
+                        : ''
+                    }`
+                  : NO_VALUE
+              }
               source={statusBadge(sourceOf(telemetry, 'ear'))}
             />
             <MetricRow
               label="Heart rate (rPPG)"
-              value={typeof telemetry.rppg_bpm === 'number' ? `${telemetry.rppg_bpm.toFixed(0)} bpm` : NO_VALUE}
+              value={
+                typeof telemetry.rppg_bpm === 'number'
+                  ? `${telemetry.rppg_bpm.toFixed(0)} bpm${
+                      typeof telemetry.rppg_quality === 'number' && telemetry.rppg_quality > 0
+                        ? ` (${telemetry.rppg_quality.toFixed(1)} dB SNR)`
+                        : ''
+                    }`
+                  : NO_VALUE
+              }
               source={statusBadge(sourceOf(telemetry, 'rppg_bpm'))}
             />
             <MetricRow
               label="Face detected"
-              value={telemetry.face_detected ? 'yes' : 'no'}
+              value={telemetry.face_detected === true ? 'Yes' : telemetry.face_detected === false ? 'No' : '—'}
               source={statusBadge(sourceOf(telemetry, 'face_detection'))}
               tone={telemetry.face_detected ? 'live' : 'warn'}
             />
@@ -125,8 +140,7 @@ export function TelemetryPanel({ telemetry }: TelemetryPanelProps) {
             </h3>
             {auCodes.length === 0 ? (
               <p className="text-sm text-slate-400">
-                A face Action-Unit regressor is not part of this deployment, so no AU
-                intensities are reported.{' '}
+                No action-unit readings available.{' '}
                 {sourceOf(telemetry, 'au') === 'not_configured'
                   ? 'Status: not configured.'
                   : `Status: ${SIGNAL_STATUS_LABELS[sourceOf(telemetry, 'au')]}.`}
@@ -164,6 +178,32 @@ export function TelemetryPanel({ telemetry }: TelemetryPanelProps) {
               </ul>
             )}
           </div>
+
+          {telemetry.temporal_features && (
+            <div className="mt-4 border-t border-slate-800/80 pt-3">
+              <h3 className="metric-label mb-2">Temporal Sequence Modeling (Rolling Window)</h3>
+              <dl className="grid grid-cols-2 gap-2 text-xs">
+                <div className="rounded bg-slate-800/30 p-2 border border-slate-800">
+                  <span className="text-slate-400">PERCLOS:</span>{' '}
+                  <span className="font-mono text-slate-100">{formatPercent(telemetry.temporal_features.perclos ?? 0, 1)}</span>
+                </div>
+                <div className="rounded bg-slate-800/30 p-2 border border-slate-800">
+                  <span className="text-slate-400">Blink Rate:</span>{' '}
+                  <span className="font-mono text-slate-100">{(telemetry.temporal_features.blink_rate_bpm ?? 0).toFixed(0)} /min</span>
+                </div>
+                <div className="rounded bg-slate-800/30 p-2 border border-slate-800">
+                  <span className="text-slate-400">Mean Blink Duration:</span>{' '}
+                  <span className="font-mono text-slate-100">{(telemetry.temporal_features.mean_blink_duration_ms ?? 0).toFixed(0)} ms</span>
+                </div>
+                <div className="rounded bg-slate-800/30 p-2 border border-slate-800">
+                  <span className="text-slate-400">Microsleep Count:</span>{' '}
+                  <span className={`font-mono font-bold ${telemetry.temporal_features.microsleep_count ? 'text-amber-400' : 'text-slate-100'}`}>
+                    {telemetry.temporal_features.microsleep_count ?? 0}
+                  </span>
+                </div>
+              </dl>
+            </div>
+          )}
         </>
       )}
     </Panel>

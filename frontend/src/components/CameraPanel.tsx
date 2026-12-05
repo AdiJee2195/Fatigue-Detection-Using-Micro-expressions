@@ -1,20 +1,14 @@
-/**
- * The frame source, shown honestly.
- *
- * This panel has exactly one job that matters: never imply a camera is running when
- * it is not. Three states are distinguished, and only one of them shows an image:
- *
- *   - a camera is genuinely open  → the real preview, badged `LIVE CAMERA`;
- *   - demo mode                   → no preview at all, badged `SIMULATION`, with the
- *                                   frames described as carrying no image data;
- *   - stopped / unavailable       → no preview, and the reason.
- */
 import { useEffect, useRef } from 'react';
-
 import { Badge, MetricRow, Notice, Panel } from './primitives';
+import { Icon } from './Icon';
 import { formatLatency, formatNumber } from '../lib/format';
 import type { CameraStatus } from '../lib/frameSource';
-import type { ConnectionState, FrameSource, Telemetry, VisionMode } from '../types';
+import type {
+  ConnectionState,
+  FrameSource,
+  Telemetry,
+  VisionMode,
+} from '../types';
 
 export interface CameraPanelProps {
   stream: MediaStream | null;
@@ -28,13 +22,7 @@ export interface CameraPanelProps {
   connection: ConnectionState;
   onStartCamera: () => void;
   onUseDemo: () => void;
-}
-
-function faceStateLabel(telemetry: Telemetry | null): string {
-  if (!telemetry) return 'no frame processed yet';
-  if (telemetry.face_detected === true) return 'face detected';
-  if (telemetry.face_detected === false) return 'no face in frame';
-  return 'not reported';
+  onStop: () => void;
 }
 
 export function CameraPanel({
@@ -49,158 +37,127 @@ export function CameraPanel({
   connection,
   onStartCamera,
   onUseDemo,
+  onStop,
 }: CameraPanelProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return undefined;
+    if (!video) return;
     video.srcObject = stream;
-    if (stream) {
-      void video.play().catch(() => undefined);
-    }
+    if (stream) void video.play().catch(() => undefined);
     return () => {
       video.srcObject = null;
     };
   }, [stream]);
-
   const live = stream !== null;
-  const faceSource = telemetry?.signal_status?.['face_detection'] ?? 'unknown';
-
+  const failed = ['denied', 'error', 'unavailable'].includes(cameraStatus);
   return (
     <Panel
-      title="Frame source"
+      title="Camera & input"
       aside={
-        live ? (
-          <Badge tone="live">LIVE CAMERA</Badge>
-        ) : source === 'demo' ? (
-          <Badge tone="synthetic" title="No camera is in use">
-            SIMULATION
-          </Badge>
-        ) : (
-          <Badge tone="neutral">NO SOURCE</Badge>
-        )
+        <Badge
+          tone={live ? 'live' : source === 'demo' ? 'synthetic' : 'neutral'}
+        >
+          {live ? 'Camera on' : source === 'demo' ? 'Demo input' : 'Camera off'}
+        </Badge>
       }
     >
-      <div className="relative mb-3 aspect-video w-full overflow-hidden rounded border border-slate-800 bg-slate-950">
-        {/* The video element is always mounted so the stream can attach; it is only
-            hidden when there is no stream, so an empty box is never mistaken for a
-            poor-quality feed. */}
+      <div className="camera-preview">
         <video
           ref={videoRef}
-          className={`h-full w-full object-cover ${live ? '' : 'hidden'}`}
+          className={live ? '' : 'hidden'}
           autoPlay
           playsInline
           muted
           aria-label="Live camera preview"
         />
-
-        {!live ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center">
-            {source === 'demo' ? (
-              <>
-                <p className="text-sm font-semibold text-violet-200">Simulation — no camera in use</p>
-                <p className="max-w-md text-xs text-slate-400">
-                  Frames carry no image data. The vision service is in{' '}
-                  <span className="font-mono">stub</span> mode and generates deterministic
-                  telemetry without reading any pixels, so no imagery exists to display.
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="text-sm font-semibold text-slate-300">Camera not in use</p>
-                <p className="max-w-md text-xs text-slate-400">
-                  {cameraMessage ?? 'Start the camera to stream real frames, or use demo mode.'}
-                </p>
-              </>
-            )}
+        {!live && (
+          <div className="camera-empty">
+            <Icon name={source === 'demo' ? 'scan' : 'camera'} size={30} />
+            <h3>
+              {cameraStatus === 'requesting'
+                ? 'Waiting for permission…'
+                : source === 'demo'
+                  ? 'Explore without a camera.'
+                  : 'Your camera. Your signal.'}
+            </h3>
+            <p>
+              {source === 'demo'
+                ? 'Demo mode sends blank frames. A stub vision service generates synthetic signals.'
+                : 'Start your camera to begin sending frames for analysis.'}
+            </p>
           </div>
-        ) : null}
-
-        {live ? (
-          <div className="pointer-events-none absolute left-2 top-2 flex flex-col items-start gap-1">
-            <span className="badge bg-black/70 text-emerald-300">
-              face: {faceStateLabel(telemetry)}
-            </span>
-          </div>
-        ) : null}
+        )}
+        <span className="camera-corner top-left" />
+        <span className="camera-corner bottom-right" />
       </div>
-
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="mb-4 flex flex-wrap gap-2">
         <button
-          type="button"
-          className="rounded border border-slate-600 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+          className="button button-small button-primary"
           onClick={onStartCamera}
-          disabled={cameraStatus === 'requesting' || live}
+          disabled={live || cameraStatus === 'requesting'}
         >
-          {live ? 'Camera running' : cameraStatus === 'requesting' ? 'Requesting…' : 'Start camera'}
+          {live ? 'Camera running' : failed ? 'Retry camera' : 'Start camera'}
         </button>
         <button
-          type="button"
-          className="rounded border border-slate-600 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+          className="button button-small"
           onClick={onUseDemo}
-          disabled={source === 'demo' && !live}
+          disabled={source === 'demo'}
         >
-          Use demo mode
+          Demo mode
         </button>
+        {source !== 'none' && (
+          <button className="button button-small" onClick={onStop}>
+            Stop input
+          </button>
+        )}
       </div>
-
-      {visionMode === 'stub' ? (
-        <div className="mb-3">
-          <Notice tone="synthetic" title="DEMO — synthetic telemetry">
-            These values are generated by a deterministic demo generator, not measured from a
-            person. Nothing below is a real physiological reading.
+      {failed && source === 'camera' && (
+        <div className="mb-4">
+          <Notice
+            tone="warn"
+            title={
+              cameraStatus === 'denied'
+                ? 'Camera access blocked'
+                : 'Camera unavailable'
+            }
+          >
+            {cameraMessage ||
+              'Check camera access in your browser, then retry.'}
           </Notice>
         </div>
-      ) : null}
-
-      {visionMode === 'onnx' && !live ? (
-        <div className="mb-3">
-          <Notice tone="warn" title="Real inference, but no camera">
-            The vision service is running a real model, yet no camera is streaming frames. With
-            no image data there is nothing for the model to assess.
+      )}
+      {visionMode === 'stub' && (
+        <div className="mb-4">
+          <Notice tone="synthetic">
+            The service is generating synthetic data. These are not
+            measurements.
           </Notice>
         </div>
-      ) : null}
-
-      {cameraStatus === 'denied' || cameraStatus === 'error' || cameraStatus === 'unavailable' ? (
-        <div className="mb-3">
-          <Notice tone="warn" title={cameraStatus === 'denied' ? 'Camera permission denied' : 'Camera unavailable'}>
-            {cameraMessage ?? 'The camera could not be used.'}{' '}
-            <strong>The system will not substitute synthetic imagery for it.</strong>
-          </Notice>
-        </div>
-      ) : null}
-
-      <dl className="text-sm">
+      )}
+      <dl>
         <MetricRow
-          label="Source"
-          value={live ? 'camera' : source === 'demo' ? 'demo (no image data)' : 'none'}
-          source={live ? 'live' : source === 'demo' ? 'simulated' : undefined}
-          tone={live ? 'live' : source === 'demo' ? 'synthetic' : 'neutral'}
-        />
-        <MetricRow
-          label="Measured send rate"
-          value={measuredFps === null ? '—' : `${formatNumber(measuredFps, 1)} fps`}
-          source={
-            // Measured, never assumed. When the tab is hidden the browser throttles
-            // timers to about once a second, so the achieved rate legitimately falls
-            // far below the target — and the panel must say which of the two it is
-            // showing rather than leaving a surprisingly low number unexplained.
-            measuredFps !== null && measuredFps < targetFps / 2
-              ? `target ${targetFps} fps — browser throttling (tab hidden?)`
-              : `target ${targetFps} fps`
+          label="Send rate"
+          value={
+            measuredFps === null ? '—' : `${formatNumber(measuredFps, 1)} fps`
           }
-          tone={measuredFps !== null && measuredFps < targetFps / 2 ? 'warn' : 'neutral'}
+          source={`target ${targetFps}`}
         />
         <MetricRow
-          label="Vision processing latency"
+          label="Processing"
           value={formatLatency(telemetry?.inference_latency_ms)}
-          source={visionMode === 'onnx' ? 'live' : visionMode === 'stub' ? 'simulated' : undefined}
-          tone={visionMode === 'onnx' ? 'live' : 'synthetic'}
         />
-        <MetricRow label="Face detection source" value={faceSource} />
-        <MetricRow label="Stream" value={connection} />
+        <MetricRow
+          label="Face detected"
+          value={
+            telemetry?.face_detected === true
+              ? 'Yes'
+              : telemetry?.face_detected === false
+                ? 'No'
+                : '—'
+          }
+        />
+        <MetricRow label="Connection" value={connection} />
       </dl>
     </Panel>
   );

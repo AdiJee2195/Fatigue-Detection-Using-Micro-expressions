@@ -19,27 +19,43 @@ import asyncio
 import json
 import logging
 import os
+import uuid
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ValidationError
 
-from .config import ConfigError
+from .config import ConfigError, load_env_file
+from .db import get_session_db
 from .errors import REASON_INVALID_TELEMETRY_FRAME
 from .events import NarrativeQueue
 from .llm import OllamaClient, llm_from_env
 from .narrative import NarrativeConfig, NarrativeService
 from .rules import FacsRuleEngine, RuleConfig
 from .schemas import FrameTelemetry
-from .session import SessionRegistry
+from .security import (
+    AUTH_ENABLED,
+    TokenRequest,
+    TokenResponse,
+    UserClaims,
+    create_access_token,
+    get_current_user_optional,
+    verify_session_ownership,
+    verify_token,
+)
+from .session import SessionRegistry, is_valid_session_id
 
 log = logging.getLogger("fatigue_xai.api")
+
+load_env_file()
 
 
 def build_registry(llm=None, use_env_llm: bool = True, rule_cfg: Optional[RuleConfig] = None,
                    narrative_cfg: Optional[NarrativeConfig] = None) -> SessionRegistry:
+    load_env_file()
     if llm is None and use_env_llm:
         llm = llm_from_env()
     cfg_path = os.getenv("RULES_JSON")
@@ -65,6 +81,19 @@ def create_app(registry: Optional[SessionRegistry] = None) -> FastAPI:
             await s.close()
 
     app = FastAPI(title="Fatigue Narrative XAI Service", version="0.1.0", lifespan=lifespan)
+
+    allowed_origins = [o.strip() for o in os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:3000"
+    ).split(",") if o.strip()]
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     @app.get("/health")
     async def health() -> Dict[str, Any]:
@@ -93,14 +122,26 @@ def create_app(registry: Optional[SessionRegistry] = None) -> FastAPI:
         }
 
     @app.websocket("/ws/{session_id}")
-    async def ws_endpoint(ws: WebSocket, session_id: str) -> None:
+    async def ws_endpoint(ws: WebSocket, session_id: str, token: Optional[str] = Query(None)) -> None:
+        if not is_valid_session_id(session_id):
+            await ws.close(code=1003, reason="invalid session id format")
+            return
+
+        user_claims = None
+        if token:
+            try:
+                user_claims = verify_token(token)
+            except HTTPException:
+                await ws.close(code=1008, reason="invalid or expired token")
+                return
+        elif AUTH_ENABLED:
+            await ws.close(code=1008, reason="authentication required")
+            return
+
         await ws.accept()
         reg: SessionRegistry = app.state.registry
-        # Buffer policy lives in events.NarrativeQueue: replaceable chunks are
-        # coalesced rather than dropped, and an authoritative narrative_final is
-        # never discarded in favour of a provisional one. The previous inline
-        # asyncio.Queue dropped whatever was oldest, which could silently lose the
-        # only text the operator is supposed to trust.
+        conn_id = uuid.uuid4().hex
+        owner_id = user_claims.user_id if user_claims else conn_id
         queue = NarrativeQueue()
 
         async def emit(ev: Dict[str, Any]) -> None:
@@ -113,7 +154,7 @@ def create_app(registry: Optional[SessionRegistry] = None) -> FastAPI:
                     return
                 await ws.send_json(event)
 
-        sess = reg.get(session_id, emit)
+        sess = reg.get(session_id, emit, owner_id=owner_id)
         send_task = asyncio.create_task(sender())
         try:
             while True:
@@ -123,11 +164,6 @@ def create_app(registry: Optional[SessionRegistry] = None) -> FastAPI:
                     data["session_id"] = session_id
                     frame = FrameTelemetry(**data)
                 except (json.JSONDecodeError, ValidationError, TypeError) as e:
-                    # `reason` is the canonical machine-readable code the gateway and
-                    # dashboard switch on; `message`/`detail` are for a human reading
-                    # the logs. The gateway relays whichever of the two it finds, so
-                    # both are sent — the code must not be prose, or every consumer
-                    # ends up string-matching on English.
                     await emit({
                         "type": "error",
                         "reason": REASON_INVALID_TELEMETRY_FRAME,
@@ -139,12 +175,101 @@ def create_app(registry: Optional[SessionRegistry] = None) -> FastAPI:
         except WebSocketDisconnect:
             pass
         finally:
-            # Close the buffer first so the sender wakes and returns instead of
-            # being cancelled mid-await, then stop the task.
             queue.close()
             send_task.cancel()
-            await sess.close()
-            reg.drop(session_id)
+            if sess.owner_id == owner_id:
+                await sess.close()
+                reg.drop(session_id, owner_id=owner_id)
+
+    @app.post("/v1/auth/token", response_model=TokenResponse)
+    async def login_for_token(req: TokenRequest) -> TokenResponse:
+        """Issue an HMAC-SHA256 JWT access token for REST/WebSocket access."""
+        if not req.username:
+            raise HTTPException(400, "Username required")
+        expires_in = 86400
+        token = create_access_token(
+            subject=req.username,
+            role=req.role or "operator",
+            expires_in=expires_in,
+        )
+        return TokenResponse(
+            access_token=token,
+            token_type="bearer",
+            expires_in=expires_in,
+            user_id=req.username,
+            role=req.role or "operator",
+        )
+
+    # -------------------------------------------------------- Historical persistence endpoints (Issue 5 & 6)
+    @app.get("/v1/history/sessions")
+    async def list_history_sessions(
+        limit: int = 50,
+        offset: int = 0,
+        user: Optional[UserClaims] = Depends(get_current_user_optional),
+    ) -> List[Dict[str, Any]]:
+        db = get_session_db()
+        user_filter = user.user_id if user and user.role != "admin" else None
+        return db.list_sessions(limit=min(limit, 200), offset=offset, user_id=user_filter)
+
+    @app.get("/v1/history/sessions/{session_id}")
+    async def get_history_session(
+        session_id: str,
+        user: Optional[UserClaims] = Depends(get_current_user_optional),
+    ) -> Dict[str, Any]:
+        if not is_valid_session_id(session_id):
+            raise HTTPException(400, "invalid session id format")
+        db = get_session_db()
+        sess = db.get_session(session_id)
+        if not sess:
+            raise HTTPException(404, "session not found in history")
+        if user and sess.get("user_id"):
+            verify_session_ownership(sess["user_id"], user)
+        return sess
+
+    @app.get("/v1/history/sessions/{session_id}/telemetry")
+    async def get_history_telemetry(
+        session_id: str,
+        limit: int = 500,
+        offset: int = 0,
+        user: Optional[UserClaims] = Depends(get_current_user_optional),
+    ) -> List[Dict[str, Any]]:
+        if not is_valid_session_id(session_id):
+            raise HTTPException(400, "invalid session id format")
+        db = get_session_db()
+        sess = db.get_session(session_id)
+        if sess and user and sess.get("user_id"):
+            verify_session_ownership(sess["user_id"], user)
+        return db.get_telemetry_history(session_id, limit=min(limit, 1000), offset=offset)
+
+    @app.get("/v1/history/sessions/{session_id}/narratives")
+    async def get_history_narratives(
+        session_id: str,
+        limit: int = 50,
+        user: Optional[UserClaims] = Depends(get_current_user_optional),
+    ) -> List[Dict[str, Any]]:
+        if not is_valid_session_id(session_id):
+            raise HTTPException(400, "invalid session id format")
+        db = get_session_db()
+        sess = db.get_session(session_id)
+        if sess and user and sess.get("user_id"):
+            verify_session_ownership(sess["user_id"], user)
+        return db.get_narratives_history(session_id, limit=min(limit, 200))
+
+    @app.delete("/v1/history/sessions/{session_id}")
+    async def delete_history_session(
+        session_id: str,
+        user: Optional[UserClaims] = Depends(get_current_user_optional),
+    ) -> Dict[str, Any]:
+        if not is_valid_session_id(session_id):
+            raise HTTPException(400, "invalid session id format")
+        db = get_session_db()
+        sess = db.get_session(session_id)
+        if sess and user and sess.get("user_id"):
+            verify_session_ownership(sess["user_id"], user)
+        deleted = db.delete_session(session_id)
+        if not deleted:
+            raise HTTPException(404, "session not found")
+        return {"status": "deleted", "session_id": session_id}
 
     @app.post("/v1/narrative/preview")
     async def preview(req: PreviewRequest) -> Dict[str, Any]:
@@ -163,6 +288,8 @@ def create_app(registry: Optional[SessionRegistry] = None) -> FastAPI:
 
     @app.get("/v1/sessions/{session_id}/assessment")
     async def get_assessment(session_id: str) -> Dict[str, Any]:
+        if not is_valid_session_id(session_id):
+            raise HTTPException(400, "invalid session id format")
         s = app.state.registry.sessions.get(session_id)
         if not s or not s.latest:
             raise HTTPException(404, "no assessment yet for this session")
@@ -170,6 +297,8 @@ def create_app(registry: Optional[SessionRegistry] = None) -> FastAPI:
 
     @app.get("/v1/sessions/{session_id}/narratives")
     async def get_narratives(session_id: str, limit: int = 20) -> List[Dict[str, Any]]:
+        if not is_valid_session_id(session_id):
+            raise HTTPException(400, "invalid session id format")
         s = app.state.registry.sessions.get(session_id)
         if not s:
             raise HTTPException(404, "unknown session")

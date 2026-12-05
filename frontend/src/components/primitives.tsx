@@ -132,7 +132,7 @@ export function RiskChip({
   const tone = RISK_TONE[level];
   return (
     <span
-      className={`inline-flex items-center gap-2 rounded border px-2 py-1 text-sm font-semibold ${tone.bg} ${tone.border} ${tone.text}`}
+      className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm font-semibold ${tone.bg} ${tone.border} ${tone.text}`}
       aria-label={`${label}: ${level}. ${tone.meaning}`}
     >
       <span aria-hidden="true">{tone.symbol}</span>
@@ -158,7 +158,7 @@ export function MetricRow({
       <dt className="metric-label">{label}</dt>
       <dd className="flex items-center gap-2 text-right">
         <span className="metric-value">{value}</span>
-        {source ? <Badge tone={tone}>{source}</Badge> : null}
+        {source ? typeof source === 'string' || typeof source === 'number' ? <Badge tone={tone}>{source}</Badge> : source : null}
       </dd>
     </div>
   );

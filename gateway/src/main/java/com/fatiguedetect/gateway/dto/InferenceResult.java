@@ -45,6 +45,10 @@ public class InferenceResult {
     /** Epoch SECONDS of the frame. Rewritten by the gateway to be strictly increasing. */
     private double ts;
 
+    /** Original client timestamp (epoch millis) when frame was captured in browser. */
+    @JsonProperty("client_timestamp")
+    private Long clientTimestamp;
+
     @JsonProperty("class_probs")
     private Map<String, Double> classProbs;
 
@@ -54,6 +58,12 @@ public class InferenceResult {
 
     /** Eye Aspect Ratio; null when the EVM/optical-flow stage is not wired in. */
     private Double ear;
+
+    @JsonProperty("ear_left")
+    private Double earLeft;
+
+    @JsonProperty("ear_right")
+    private Double earRight;
 
     /** FACS Action Unit intensities, 0-5, e.g. {"AU4": 2.1, "AU43": 0.5}. */
     private Map<String, Double> au;
@@ -67,6 +77,12 @@ public class InferenceResult {
     /** Heart rate from rPPG; null until that stage exists (the guard rejects ungrounded mentions). */
     @JsonProperty("rppg_bpm")
     private Double rppgBpm;
+
+    @JsonProperty("rppg_quality")
+    private Double rppgQuality;
+
+    @JsonProperty("temporal_features")
+    private Map<String, Object> temporalFeatures;
 
     // ---- fields the React UI renders ----
 

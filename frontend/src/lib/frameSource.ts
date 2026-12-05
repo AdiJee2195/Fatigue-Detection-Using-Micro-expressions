@@ -13,6 +13,8 @@
  * exactly why the mode badge distinguishes the two.
  */
 
+import { base64ToBinaryFrame, FORMAT_JPEG } from './binaryFrame';
+
 export const DEMO_FRAME_PX = 16;
 
 export type CameraStatus =
@@ -235,8 +237,23 @@ export class CameraController {
     return captureVideoFrame(this.video, options);
   }
 
+  captureBinary(options: FrameCaptureOptions = DEFAULT_CAPTURE, timestampMs?: number): ArrayBuffer | null {
+    if (!this.video) return null;
+    return captureBinaryVideoFrame(this.video, options, timestampMs);
+  }
+
   dispose(): void {
     this.stop();
     this.onChange = null;
   }
+}
+
+export function captureBinaryVideoFrame(
+  video: HTMLVideoElement,
+  options: FrameCaptureOptions = DEFAULT_CAPTURE,
+  timestampMs?: number,
+): ArrayBuffer | null {
+  const b64 = captureVideoFrame(video, options);
+  if (!b64) return null;
+  return base64ToBinaryFrame(b64, timestampMs ?? Date.now(), FORMAT_JPEG);
 }

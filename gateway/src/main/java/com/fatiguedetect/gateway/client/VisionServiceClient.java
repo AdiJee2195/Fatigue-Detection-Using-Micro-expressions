@@ -46,4 +46,25 @@ public class VisionServiceClient {
                 .doOnError(e -> log.warn("vision_service_error error={} class={}",
                         e.getMessage(), e.getClass().getSimpleName()));
     }
+
+    /**
+     * Sends a raw binary frame to the vision service avoiding base64 serialization.
+     */
+    public Mono<InferenceResult> analyzeBinaryFrame(byte[] imageBytes, String sessionId, long timestampMs, String contentType) {
+        MediaType mediaType = MediaType.IMAGE_JPEG;
+        if ("image/png".equalsIgnoreCase(contentType)) {
+            mediaType = MediaType.IMAGE_PNG;
+        }
+        return webClient.post()
+                .uri("/api/v1/analyze")
+                .contentType(mediaType)
+                .header("X-Session-ID", sessionId)
+                .header("X-Timestamp-Ms", String.valueOf(timestampMs))
+                .bodyValue(imageBytes)
+                .retrieve()
+                .bodyToMono(InferenceResult.class)
+                .timeout(timeout)
+                .doOnError(e -> log.warn("vision_service_binary_error error={} class={}",
+                        e.getMessage(), e.getClass().getSimpleName()));
+    }
 }

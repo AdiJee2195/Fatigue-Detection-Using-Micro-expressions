@@ -4,8 +4,8 @@
 # narrative events from the deterministic template (source: "template") with no GPU
 # and no model download. Add --profile llm for Ollama-backed narratives.
 #
-# Open the dashboard at http://localhost:5173 after `up`. It runs in demo mode
-# (synthetic telemetry, clearly labelled) and needs no camera.
+# Open http://localhost:5173 after `up`, enter the workspace, and select Demo mode
+# for clearly labelled synthetic telemetry without a camera.
 services:
 
   frontend:
@@ -16,6 +16,8 @@ services:
         # DIRECTLY, so this must be an address the browser can reach — not the
         # compose-internal service name.
         VITE_GATEWAY_WS: ${VITE_GATEWAY_WS:-ws://localhost:8080}
+        VITE_VISION_HTTP: ${VITE_VISION_HTTP:-http://localhost:8000}
+        VITE_XAI_HTTP: ${VITE_XAI_HTTP:-http://localhost:8100}
     ports: ["5173:8080"]
     depends_on:
       gateway:

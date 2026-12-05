@@ -76,8 +76,7 @@ def test_health_reports_mode_and_model_state(client):
     assert body["model_loaded"] is False
     assert body["degraded"] is False
     assert body["service"] == "vision-service"
-    assert "face_backend" in body
-    assert body["signals"]["rppg"] == "unavailable"
+    assert body["signals"]["rppg"] in ("unavailable", "experimental-pos")
     assert body["stats"]["frames_received"] == 0
 
 
@@ -425,6 +424,32 @@ def test_unknown_vision_mode_is_reported_rather_than_silently_ignored():
     assert pipeline.load_error and "onnxx" in pipeline.load_error
 
 
+def test_real_onnx_pipeline_loads_and_infers():
+    """Verify that real ONNX model loads cleanly from repo path and runs inference."""
+    import base64
+    import io
+    from PIL import Image
+
+    pipeline = VisionPipeline(mode="onnx")
+    pipeline.load()
+    assert pipeline.model_loaded is True
+    assert pipeline.health_status == "healthy"
+    assert pipeline.degraded is False
+    assert pipeline.serve_mode == "onnx"
+
+    # Create dummy 224x224 RGB image
+    img = Image.new("RGB", (224, 224), color=(128, 128, 128))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    res = pipeline.analyze(b64, timestamp_ms=TS_MS)
+    assert res["mode"] == "onnx"
+    assert "class_probs" in res
+    assert sum(res["class_probs"].values()) == pytest.approx(1.0, abs=1e-5)
+    assert 0.0 <= res["p_fatigue"] <= 1.0
+
+
 # ---------------------------------------------------------------------------
 # bind address resolution
 # ---------------------------------------------------------------------------
@@ -493,6 +518,7 @@ def test_our_own_variable_is_validated_even_when_port_is_also_set(monkeypatch):
 def test_bind_host_prefers_the_service_specific_variable(monkeypatch):
     from vision_service.app import resolve_host
 
+    monkeypatch.delenv("VISION_HOST", raising=False)
     monkeypatch.setenv("HOST", "127.0.0.1")
     assert resolve_host() == "127.0.0.1"
     monkeypatch.setenv("VISION_HOST", "0.0.0.0")

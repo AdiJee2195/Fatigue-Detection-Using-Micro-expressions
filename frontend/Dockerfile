@@ -16,13 +16,18 @@ RUN npm ci
 
 COPY tsconfig.json vite.config.ts vitest.config.ts postcss.config.js tailwind.config.js index.html ./
 COPY src ./src
+COPY public ./public
 
 # The gateway URL is baked in at build time; override per environment with
 # `--build-arg VITE_GATEWAY_WS=wss://gateway.example.com`.
 ARG VITE_GATEWAY_WS=ws://localhost:8080
 ARG VITE_SESSION_ID=
+ARG VITE_VISION_HTTP=http://localhost:8000
+ARG VITE_XAI_HTTP=http://localhost:8100
 ENV VITE_GATEWAY_WS=$VITE_GATEWAY_WS \
-    VITE_SESSION_ID=$VITE_SESSION_ID
+    VITE_SESSION_ID=$VITE_SESSION_ID \
+    VITE_VISION_HTTP=$VITE_VISION_HTTP \
+    VITE_XAI_HTTP=$VITE_XAI_HTTP
 # `npm run build` runs `tsc --noEmit` first, so a type error fails the image build
 # rather than shipping broken JavaScript.
 RUN npm run build

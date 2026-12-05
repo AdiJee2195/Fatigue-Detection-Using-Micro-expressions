@@ -10,6 +10,8 @@ pillow>=10
 onnxruntime>=1.17
 opencv-python-headless>=4.9
 
-# Optional: better face detection than the Haar cascade. If absent, the pipeline
-# silently falls back to OpenCV, then to a centre crop reported as "no face".
-# mediapipe>=0.10
+# Facial landmark detection, blendshapes, FACS AU extraction, and geometric EAR:
+mediapipe>=1.0
+
+# Scientific computing for rPPG filtering and spectral PSD analysis:
+scipy>=1.12

@@ -116,10 +116,12 @@ export interface FatigueSessionOptions {
   /** Seam for tests: something that behaves like a WebSocket. */
   socketFactory?: (url: string) => WebSocket;
   /**
-   * Seam for tests and for the camera layer: returns a base64 JPEG for this tick,
+   * Seam for tests and for the camera layer: returns a base64 JPEG or binary ArrayBuffer for this tick,
    * or null to skip the tick. Never queue: a null frame is simply not sent.
    */
-  getFrame?: () => string | null;
+  getFrame?: () => string | ArrayBuffer | null;
+  /** Transport mode: JSON text message with base64 or raw binary frame protocol. */
+  transport?: 'json' | 'binary';
   fps?: number;
   /** Silence (while frames are being sent) after which the link is considered dead. */
   staleAfterMs?: number;
@@ -158,6 +160,7 @@ const DUPLICATE_SESSION_REASON = 'session_already_active';
 
 const DEFAULTS = {
   fps: 15,
+  transport: 'binary' as const,
   staleAfterMs: 8_000,
   maxHistory: 900,
   maxNarrativeLog: 25,
@@ -198,7 +201,7 @@ export class FatigueSession {
   readonly url: string;
   private readonly options: Required<Omit<FatigueSessionOptions, 'socketFactory' | 'getFrame' | 'backoff' | 'now'>>;
   private readonly socketFactory: (url: string) => WebSocket;
-  private readonly getFrame: (() => string | null) | null;
+  private readonly getFrame: (() => string | ArrayBuffer | null) | null;
   private readonly backoff: BackoffOptions;
   private readonly now: () => number;
 
@@ -217,13 +220,14 @@ export class FatigueSession {
   private sendingSinceOpen = false;
   private retryAtMs: number | null = null;
   /** Runtime frame provider (attached by the camera layer after mount). */
-  private frameProviderOverride: (() => string | null) | null = null;
+  private frameProviderOverride: (() => string | ArrayBuffer | null) | null = null;
 
   constructor(options: FatigueSessionOptions) {
     this.url = options.url;
     this.options = {
       url: options.url,
       fps: options.fps ?? DEFAULTS.fps,
+      transport: options.transport ?? DEFAULTS.transport,
       staleAfterMs: options.staleAfterMs ?? DEFAULTS.staleAfterMs,
       maxHistory: options.maxHistory ?? DEFAULTS.maxHistory,
       maxNarrativeLog: options.maxNarrativeLog ?? DEFAULTS.maxNarrativeLog,
@@ -284,7 +288,7 @@ export class FatigueSession {
    * capture loop is running, one starts immediately — the caller does not have to
    * reconnect just because the camera was chosen after mount.
    */
-  setFrameProvider(provider: (() => string | null) | null): void {
+  setFrameProvider(provider: (() => string | ArrayBuffer | null) | null): void {
     this.frameProviderOverride = provider;
     if (provider && this.state.connection === 'connected' && this.captureTimer === null) {
       this.startCapture();
@@ -484,7 +488,7 @@ export class FatigueSession {
     this.captureTimer = setTimeout(tick, interval);
   }
 
-  private resolveFrameProvider(): (() => string | null) | null {
+  private resolveFrameProvider(): (() => string | ArrayBuffer | null) | null {
     if (this.frameProviderOverride) return this.frameProviderOverride;
     return this.getFrame;
   }
@@ -515,7 +519,11 @@ export class FatigueSession {
     }
 
     try {
-      socket.send(JSON.stringify({ frame, timestamp: this.now() }));
+      if (frame instanceof ArrayBuffer) {
+        socket.send(frame);
+      } else {
+        socket.send(JSON.stringify({ frame, timestamp: this.now() }));
+      }
     } catch {
       // A send that throws means the socket is going away; onclose handles it.
       this.addProblem('connection', 'not_open');

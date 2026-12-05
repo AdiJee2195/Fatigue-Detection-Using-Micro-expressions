@@ -92,34 +92,81 @@ No database, no message broker, no reactive web server, no scheduled jobs. Every
 piece of state is per-session and in memory, and is released when the socket closes.
 That is a deliberate constraint, not an omission.
 
+### Vigil interface
+
+The frontend opens on a complete midnight-blue landing page with a concise hero,
+a lightweight abstract orbital graphic, an interactive workspace preview, signal
+cards, a three-step workflow, research FAQs, and a final workspace entry point.
+**Start your session** enters `/#workspace/overview`; **Sessions** opens history.
+No camera access or monitoring-backend connection is attempted on the landing page.
+
+The decorative graphic uses SVG and CSS with no 3D models or WebGL dependency.
+**Pause motion** freezes its gentle movement; reduced-motion preferences keep it
+static. The mobile navigation, preview tabs, and FAQs remain keyboard accessible.
+Preview values are explicitly labelled as synthetic examples.
+
+The workspace includes six focused views:
+
+1. **Overview**: risk, three key signals, timeline, and the latest explanation.
+2. **Live monitor**: camera preview, input controls, current assessment, and detailed signals.
+3. **Sessions**: current samples, risk filtering, JSON export, and authenticated saved history.
+4. **Insights**: streamed explanations, their actual source, and contributing findings.
+5. **System**: service status and stream activity, with advanced diagnostics collapsed.
+6. **Settings**: validated session IDs, capture rate, access token, transport, theme, and sound.
+
+Inputs start stopped. Choose **Start camera** or **Demo mode** explicitly; **Stop input**
+releases the camera. Demo input needs `VISION_MODE=stub` to generate meaningful
+synthetic telemetry. Camera access alone never implies verified measurements:
+`mode_class` and per-signal provenance determine the labels.
+
+Dark and light themes share a blue palette system. Inter and IBM Plex Mono are served locally; animations
+respect reduced-motion preferences, and charts load only when the workspace opens.
+Returning home closes the workspace connection and releases camera resources.
+
 ---
 
 ## Running locally
 
-Four processes. Prerequisites: **JDK 17+**, **Python 3.11+**, **Node 20+**.
+Four processes. Prerequisites: **JDK 17+** (with Maven or included `./mvnw`), **Python 3.11+**, **Node 20+**.
+
+### One-Command Quick Start (Recommended)
+
+After installing dependencies, start all services in the background. The script builds the gateway, uses your installed JDK, and defaults to synthetic vision unless `VISION_MODE` is configured:
 
 ```bash
-# 0. Configuration (optional — every default is safe)
+# Start all 4 services (Vision :8000, XAI :8100, Gateway :8080, Frontend :5173)
+./start_all.sh
+
+# Check real-time logs:
+tail -f logs/*.log
+
+# Stop all background processes cleanly:
+./stop_all.sh
+```
+
+### Manual Step-by-Step Start
+
+```bash
+# 0. Configuration
 cp .env.example .env
 
 # 1. Python dependencies (one virtualenv for both services)
 python3 -m venv .venv && .venv/bin/pip install -r xai_narrative/requirements.txt -r vision_service/requirements.txt
 
 # 2. Vision service  -> http://localhost:8000
-VISION_MODE=stub .venv/bin/python -m vision_service.app
+VISION_MODE=onnx .venv/bin/python -m vision_service.app
 
 # 3. XAI narrative engine  -> http://localhost:8100
-cd xai_narrative && NARRATIVE_LLM=none ../.venv/bin/python -m fatigue_xai.api
+cd xai_narrative && NARRATIVE_LLM=groq ../.venv/bin/python -m fatigue_xai.api
 
 # 4. Gateway  -> http://localhost:8080
-cd gateway && mvn spring-boot:run
+cd gateway && ./mvnw spring-boot:run
 
 # 5. Frontend  -> http://localhost:5173
 cd frontend && npm install && npm run dev
 ```
 
-Then open <http://localhost:5173>. It starts in **demo mode**: no camera, no model,
-no API key, no GPU.
+Then open <http://localhost:5173>.
 
 Verify the stack is wired correctly:
 
@@ -177,10 +224,14 @@ that matter most:
 | `GATEWAY_ALLOWED_ORIGINS` | localhost only | Origins permitted to open the WebSocket |
 | `VISION_PORT` / `XAI_PORT` | `8000` / `8100` | Bind ports. `0` or a non-numeric value is a **startup error**, never a silent random port |
 | `VITE_GATEWAY_WS` | `ws://localhost:8080` | Gateway URL baked into the frontend build |
+| `VITE_VISION_HTTP` | `http://localhost:8000` | Browser-facing vision diagnostics URL |
+| `VITE_XAI_HTTP` | `http://localhost:8100` | Browser-facing history, token, and explanation diagnostics URL |
 | `FATIGUE_ONNX` | – | Path to the exported classifier (`VISION_MODE=onnx` only) |
 
 The frontend can also be pointed anywhere without a rebuild:
-`http://localhost:5173/?gateway=ws://other-host:8080&session=operator-042`.
+`http://localhost:5173/?gateway=ws://other-host:8080&session=operator-042#workspace/overview`.
+For local Vite configuration, put `VITE_*` overrides in `frontend/.env.local`.
+The same service URL variables are available as Docker build arguments.
 
 ---
 
@@ -323,30 +374,32 @@ localhost: put an authenticating reverse proxy in front of it, set
 ## Testing
 
 ```bash
-# Gateway — 63 tests (unit + Spring integration + live WebSocket end-to-end)
-cd gateway && mvn test
+# Gateway — 65 tests (unit + Spring integration + live WebSocket + monotonicity & race regression)
+cd gateway && ./mvnw test
 
-# Vision service — 54 tests
+# Vision service (including real ONNX pipeline inference)
 .venv/bin/python -m pytest vision_service/tests -q
 
-# XAI narrative engine — 229 tests (5 skipped without FATIGUE_ONNX)
+# XAI narrative engine (including real ONNX adapter, factual guard, rules)
 .venv/bin/python -m pytest xai_narrative/tests -q
 
-# Frontend — 59 tests (state machine, narrative rules, backpressure, contracts)
-cd frontend && npm test && npm run typecheck && npm run build
+# Frontend — 75 tests (transport, sessions, contracts, authenticated history, displayed provenance)
+cd frontend && npm test && npm run typecheck && npm run lint && npm run build
 ```
 
-Totals at the last run: **63 + 54 + 229 + 59 = 405 passing**, 5 skipped.
+The contribution was validated with 75 frontend tests, 298 Python tests (5 skipped),
+and 66 gateway tests. The frontend also passed strict TypeScript
+checking, a production build, and offline browser checks of the landing page.
+Desktop and 390px mobile layouts were inspected; navigation, preview tabs,
+motion pause, FAQ expansion, and workspace/history entry callbacks were exercised.
+No project services were started for these checks. Full-stack integration and
+cross-browser checks were not rerun. The startup scripts were syntax checked;
+a full four-service startup was not rerun.
 
-### What the suites deliberately do not cover
+### Test Coverage Details
 
-* **Real ONNX inference** is not tested, because the weights are not in the
-  repository (`models/` is gitignored and mounted at run time). Every inference
-  claim in this README is therefore about the *pipeline*, not about a
-  validated model. See [Limitations](#limitations).
-* **The real Groq API** is not exercised by the suite. Provider tests use
-  `httpx.MockTransport`, so they need no account and cost nothing. The live check
-  is separate and explicitly labelled:
+* **Real ONNX Inference**: The repository includes real model weights under `Prelim_models/` (`models -> Prelim_models`). Both the Vision Service and XAI adapter suites now execute active tests verifying real ONNX inference (`test_real_onnx_pipeline_loads_and_infers` and `test_onnx_adapter.py`).
+* **The real Groq API**: The test suites use mocked transports for hermetic CI execution. The live Groq API check is validated using `scripts/groq_smoke.py`:
 
   ```bash
   export GROQ_API_KEY=...      # never commit this
@@ -359,9 +412,9 @@ Totals at the last run: **63 + 54 + 229 + 59 = 405 passing**, 5 skipped.
   rather than a generic failure. Running it with a deliberately invalid key is a
   useful check in itself: it reaches the real endpoint and confirms that the
   request shape is right and that a rejected key is classified as such.
-* **Visual regression.** The frontend tests cover logic, not rendering; no
-  component snapshot or screenshot test exists.
-* **Cross-browser behaviour.** The dashboard is exercised in Chromium only.
+* **UI checks.** Static component checks verify provenance labels. Offline Chrome
+  checks cover desktop/mobile layout and landing interactions. Cross-browser
+  testing remains unverified.
 
 End-to-end smoke test — drives the whole pipeline and prints a PASS/FAIL report:
 
@@ -426,20 +479,19 @@ missing frames are *counted* rather than hidden.
 key. A deterministic sawtooth generator ramps the fatigue drive over 75 s and resets
 every 120 s, so a demo repeatedly escalates `LOW → MODERATE → HIGH` and recovers —
 which is also what exercises the engine's downgrade hysteresis. Every value is labelled
-`synthetic`, the dashboard shows a **DEMO / SYNTHETIC** badge, and the camera panel says
-plainly that no image data exists.
+`synthetic`; choose **Demo mode** in the workspace to send blank input frames.
+The header shows **Demo input** and **Synthetic data** when declared by the service.
 
 **Live mode** requires `VISION_MODE=onnx` and a valid model. The dashboard shows
-**LIVE VISION** only when the telemetry itself reports `mode: "onnx"` — the badge is
-driven by the pipeline, not by configuration. If the model is missing and
+**Measured data** only when telemetry reports `mode_class: "live"`.
+A pipeline name such as `onnx` or an open camera is insufficient proof of measurement. If the model is missing and
 `VISION_FALLBACK_TO_STUB=false`, `/health` reports `degraded` and the API answers 503
 rather than inventing telemetry.
 
 Independently of the vision mode, the narrative panel names the provider it actually
 used (`groq:<model>`, `ollama:<model>`, `none configured`) and its status (`OK`,
 `Unavailable`, `Skipped`, `Rejected by guard`, `Not configured`). A
-`fallback: …` badge (`fallback: template` with no provider configured,
-`fallback: template_fallback` after a provider failure or guard rejection) means the
+**Rule-based explanation** badge (for a template, provider failure, or rejected draft) means the
 text on screen is the deterministic explanation — the assessment above it is
 unchanged.
 

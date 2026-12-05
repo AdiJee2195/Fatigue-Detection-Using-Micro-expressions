@@ -67,18 +67,21 @@ from .face import FaceCrop, FaceLocator, mean_luminance
 from .features import (
     EarAuProvider,
     FeatureExtractor,
+    MediaPipeFaceLandmarkerProvider,
     MediaPipeFaceMeshEarAuProvider,
     RppgProvider,
     UnavailableEarAuProvider,
     UnavailableRppgProvider,
 )
+from .rppg import ExperimentalRppgProvider
+from .temporal import TemporalSequenceAnalyzer
 from .model import (
     FatigueClassifier,
     ModelUnavailableError,
     OnnxFatigueClassifier,
     classify_to_probs,
 )
-from .paths import ensure_xai_narrative_importable
+from .paths import ensure_xai_narrative_importable, resolve_default_model_path
 from .status import FaceSource, SignalStatus
 from .stub import (
     DEFAULT_CYCLE_S,
@@ -158,17 +161,19 @@ class VisionPipeline:
         # An unknown VISION_MODE is treated as a misconfiguration, not as stub: it
         # is surfaced through health so a typo cannot silently disable real ML.
         self.mode = requested if requested in KNOWN_MODES else MODE_STUB
-        self.model_path = model_path or os.getenv("FATIGUE_ONNX", "")
+        self.model_path = resolve_default_model_path(model_path)
         self.fallback_to_stub = (
             _env_flag("VISION_FALLBACK_TO_STUB", False) if fallback_to_stub is None else fallback_to_stub
         )
 
         self.decoder = decoder or PillowFrameDecoder()
         self.locator = locator or FaceLocator()
+        self.rppg_provider = rppg_provider or ExperimentalRppgProvider()
         self.features = features or FeatureExtractor(
-            ear_au=ear_au_provider or MediaPipeFaceMeshEarAuProvider(),
-            rppg=rppg_provider or UnavailableRppgProvider(),
+            ear_au=ear_au_provider,
+            rppg=self.rppg_provider,
         )
+        self.temporal = TemporalSequenceAnalyzer()
 
         self._classifier: Optional[FatigueClassifier] = classifier
         self._to_telemetry = None
@@ -291,7 +296,7 @@ class VisionPipeline:
                     self._load_error or "ONNX mode was requested but no model is loaded"
                 )
             else:
-                body = self._analyze_stub(ts)
+                body = self._analyze_stub(ts, session_id=session_id)
         except ImageDecodeError as e:
             # Normal operational input (camera lost its feed, blank frame): the
             # engine answers UNKNOWN rather than describing a face it never saw.
@@ -322,7 +327,7 @@ class VisionPipeline:
         return value / 1000.0
 
     # -------------------------------------------------------------------- onnx
-    def _analyze_onnx(self, frame_b64: str, ts: float, session_id: str) -> Dict[str, Any]:
+    def _analyze_onnx(self, frame_b64: str | bytes, ts: float, session_id: str) -> Dict[str, Any]:
         rgb = self.decoder.decode(frame_b64)
         crop = self.locator.locate(rgb)
 
@@ -337,19 +342,33 @@ class VisionPipeline:
                                     reason="no face detected (centre-crop fallback)",
                                     ear_status=SignalStatus.NOT_DETECTED)
 
-        features = self.features.extract(crop)
+        features = self.features.extract(crop, timestamp=ts)
         logits = self._classifier.predict(crop.image)
         probs, p_fatigue = self._probabilities(logits, ts, session_id, features, crop)
+
+        temporal = self.temporal.record_frame(
+            session_id=session_id,
+            ts=ts,
+            ear=features.ear,
+            p_fatigue=p_fatigue,
+            au=features.au,
+            is_yawning_class=probs.get("yawning", 0.0) >= 0.5,
+        )
+
         return build_response(
             ts=ts,
             class_probs=probs,
             p_fatigue=p_fatigue,
             ear=features.ear,
+            ear_left=features.ear_left,
+            ear_right=features.ear_right,
             au=features.au,
             face_detected=True,
             illumination=mean_luminance(crop.image),
             mode=MODE_ONNX,
             rppg_bpm=features.rppg_bpm,
+            rppg_quality=features.rppg_quality,
+            temporal_features=temporal.as_dict(),
             status=signal_status(mode=MODE_ONNX,
                                  ear_status=features.ear_status,
                                  au_status=features.au_status,
@@ -370,25 +389,34 @@ class VisionPipeline:
         return dict(projected["class_probs"]), float(projected["p_fatigue"])
 
     # -------------------------------------------------------------------- stub
-    def _analyze_stub(self, ts: float, elapsed_s: Optional[float] = None) -> Dict[str, Any]:
+    def _analyze_stub(self, ts: float, elapsed_s: Optional[float] = None,
+                      session_id: str = "default") -> Dict[str, Any]:
         """Deterministic SYNTHETIC telemetry whose EAR/AU lead the class probabilities."""
         if elapsed_s is None:
             elapsed_s = time.time() - self._t0
 
         signals = stub_signals(elapsed_s, self._rng, cycle_s=self._cycle_s, ramp_s=self._ramp_s)
+        temporal = self.temporal.record_frame(
+            session_id=session_id,
+            ts=ts,
+            ear=signals.ear,
+            p_fatigue=signals.p_fatigue,
+            au=signals.au,
+            is_yawning_class=signals.class_probs.get("yawning", 0.0) >= 0.5,
+        )
 
         return build_response(
             ts=ts,
             class_probs=signals.class_probs,
             p_fatigue=signals.p_fatigue,
             ear=signals.ear,
+            ear_left=signals.ear,
+            ear_right=signals.ear,
             au=signals.au,
-            # The demo must exercise the real rule engine, so the row presents a
-            # usable face — but every signal is labelled synthetic below, and no
-            # frame was ever inspected.
             face_detected=True,
             illumination=0.55,
             mode=MODE_STUB,
+            temporal_features=temporal.as_dict(),
             status=signal_status(mode=MODE_STUB,
                                  ear_status=SignalStatus.SYNTHETIC,
                                  au_status=SignalStatus.SYNTHETIC,

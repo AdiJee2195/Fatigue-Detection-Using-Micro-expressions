@@ -44,13 +44,44 @@ def preprocess_face_crop(rgb_uint8: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(x.transpose(2, 0, 1)[None])
 
 
+def resolve_onnx_model_path(path: Optional[str] = None) -> str:
+    """Resolve the ONNX model path checking argument, FATIGUE_ONNX env, and candidate directories."""
+    if path and os.path.isfile(path):
+        return path
+
+    env_path = os.getenv("FATIGUE_ONNX")
+    if env_path and os.path.isfile(env_path):
+        return env_path
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    repo_root = os.path.abspath(os.path.join(here, "..", ".."))
+
+    candidates = [
+        path,
+        env_path,
+        os.path.join(repo_root, "Prelim_models", "efficientnet_fatigue.onnx"),
+        os.path.join(repo_root, "models", "efficientnet_fatigue.onnx"),
+        os.path.join(here, "..", "models", "efficientnet_fatigue.onnx"),
+        "Prelim_models/efficientnet_fatigue.onnx",
+        "models/efficientnet_fatigue.onnx",
+        "/models/efficientnet_fatigue.onnx",
+        "/app/models/efficientnet_fatigue.onnx",
+        "/app/Prelim_models/efficientnet_fatigue.onnx",
+    ]
+    for c in candidates:
+        if c and os.path.isfile(c):
+            return c
+
+    return path or env_path or "Prelim_models/efficientnet_fatigue.onnx"
+
+
 class OnnxFatigueModel:
     """Thin wrapper so the narrative stack can be tested end-to-end on real crops.
     Keep ``.onnx`` and ``.onnx.data`` in the same directory."""
 
     def __init__(self, path: Optional[str] = None):
         import onnxruntime as ort
-        path = path or os.getenv("FATIGUE_ONNX", "models/efficientnet_fatigue.onnx")
+        path = resolve_onnx_model_path(path)
         self.sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
         self.input_name = self.sess.get_inputs()[0].name  # 'face_crop'
 

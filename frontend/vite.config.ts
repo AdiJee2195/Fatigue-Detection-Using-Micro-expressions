@@ -15,9 +15,10 @@ export default defineConfig({
         // Split the vendors so a change to app code does not invalidate the cached
         // bundles, and so the charting library (by far the largest dependency) is
         // fetched separately from the shell that renders first.
-        manualChunks: {
-          react: ['react', 'react-dom'],
-          charts: ['recharts'],
+        manualChunks(id) {
+          if (/node_modules\/(react|react-dom|scheduler)\//.test(id))
+            return 'react';
+          if (id.includes('/node_modules/')) return 'charts';
         },
       },
     },

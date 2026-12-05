@@ -184,7 +184,7 @@ export function DiagnosticsPanel({
                 : undefined
             }
           />
-          <MetricRow label="Gateway uptime" value={formatDuration((health?.uptimeSeconds ?? 0) * 1000)} />
+          <MetricRow label="Gateway uptime" value={health?.uptimeSeconds === undefined ? '—' : formatDuration(health.uptimeSeconds * 1000)} />
           <MetricRow label="Active sessions" value={health?.sessions?.toLocaleString() ?? '—'} />
           <MetricRow label="Frames ingested" value={health?.framesIngested?.toLocaleString() ?? '—'} />
           <MetricRow
@@ -215,7 +215,7 @@ export function DiagnosticsPanel({
       <p className="mt-3 text-xs text-slate-500">
         {sessions.length > 1
           ? `${sessions.length} sessions are active on this gateway.`
-          : 'One session active on this gateway.'}
+          : `${sessions.length} sessions active on this gateway.`}
       </p>
     </Panel>
   );

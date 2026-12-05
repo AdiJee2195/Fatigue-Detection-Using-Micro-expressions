@@ -52,14 +52,14 @@ function SourceBadge({ source, streaming }: { source: string | null; streaming: 
         tone="info"
         title="The language model's draft was rejected by the factual guard, or the provider failed; a deterministic template replaced it"
       >
-        fallback: {source}
+        Rule-based explanation
       </Badge>
     );
   }
   if (source === 'llm') {
-    return <Badge tone="live">llm</Badge>;
+    return <Badge tone="info">AI explanation</Badge>;
   }
-  return <Badge tone="neutral">{source ?? 'unknown source'}</Badge>;
+  return <Badge tone="neutral">{source ?? 'Awaiting explanation'}</Badge>;
 }
 
 /**
@@ -105,7 +105,7 @@ export function NarrativePanel({ narrative, log }: NarrativePanelProps) {
 
   return (
     <Panel
-      title="Narrative stream"
+      title="Latest explanation"
       aside={<SourceBadge source={narrative.source} streaming={narrative.streaming} />}
     >
       <div
@@ -122,7 +122,7 @@ export function NarrativePanel({ narrative, log }: NarrativePanelProps) {
           <p className="text-sm text-slate-500">
             {narrative.streaming
               ? 'Generating an explanation…'
-              : 'No explanation yet. Narratives are produced when the risk level changes or a trend persists.'}
+              : 'An explanation appears when risk changes or a trend persists.'}
           </p>
         )}
       </div>
@@ -137,16 +137,14 @@ export function NarrativePanel({ narrative, log }: NarrativePanelProps) {
 
       {isFallbackNarrative(narrative.source) ? (
         <p className="mt-2 text-xs text-slate-400">
-          A deterministic template was used instead of the language model. The assessment above
-          is unchanged — the model only ever supplies phrasing.
+          Explanation supplied by the rule engine.
         </p>
       ) : null}
 
       <h3 className="metric-label mb-2 mt-5">Earlier in this session</h3>
       {log.length === 0 ? (
         <p className="text-sm text-slate-500">
-          Nothing yet. Only completed explanations are listed here; provisional text is never
-          kept as history.
+          Completed explanations will appear here.
         </p>
       ) : (
         <ol className="max-h-56 space-y-3 overflow-y-auto pr-1">

@@ -76,8 +76,12 @@ export function httpBaseFromWsUrl(wsUrl: string): string {
 export const DEFAULT_GATEWAY_WS = 'ws://localhost:8080';
 
 /** Build the session WebSocket URL from a gateway base. */
-export function buildSessionUrl(base: string, sessionId: string): string {
-  return `${base.replace(/\/+$/, '')}/ws/video/${encodeURIComponent(sessionId)}`;
+export function buildSessionUrl(base: string, sessionId: string, token?: string): string {
+  const baseWs = `${base.replace(/\/+$/, '')}/ws/video/${encodeURIComponent(sessionId)}`;
+  if (token && token.trim()) {
+    return `${baseWs}?token=${encodeURIComponent(token.trim())}`;
+  }
+  return baseWs;
 }
 
 async function fetchJson<T>(url: string, signal: AbortSignal): Promise<T> {
@@ -112,4 +116,42 @@ export async function fetchDiagnostics(
 /** Metrics row counts as "no data" when the gateway reports negatives. */
 export function hasMetric(value: number | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+export interface HistorySessionSummary {
+  session_id: string;
+  user_id?: string | null;
+  start_time: number;
+  end_time?: number | null;
+  status: string;
+  frame_count: number;
+  peak_risk: number;
+  avg_ear?: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export async function fetchHistorySessions(
+  xaiBaseUrl = 'http://localhost:8100',
+  token?: string,
+): Promise<HistorySessionSummary[]> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(`${xaiBaseUrl.replace(/\/+$/, '')}/v1/history/sessions`, { headers });
+  if (!res.ok) throw new Error(`History sessions responded ${res.status}`);
+  return (await res.json()) as HistorySessionSummary[];
+}
+
+export async function deleteHistorySession(
+  sessionId: string,
+  xaiBaseUrl = 'http://localhost:8100',
+  token?: string,
+): Promise<void> {
+  const headers: Record<string, string> = {};
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(`${xaiBaseUrl.replace(/\/+$/, '')}/v1/history/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+    headers,
+  });
+  if (!res.ok) throw new Error(`Delete failed with ${res.status}`);
 }

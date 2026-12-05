@@ -22,6 +22,7 @@ import {
 } from 'recharts';
 import type { ReactNode } from 'react';
 
+import { Icon } from './Icon';
 import { Badge, Panel } from './primitives';
 import { formatPercent } from '../lib/format';
 import type { HistoryPoint } from '../lib/FatigueSession';
@@ -87,10 +88,7 @@ export function RiskTimeline({ history, maxHistory, level }: RiskTimelineProps) 
       }
     >
       {data.length === 0 ? (
-        <p className="text-sm text-slate-400">
-          No history yet. The timeline fills as telemetry arrives and is capped, so it always
-          shows the most recent window rather than the whole session.
-        </p>
+        <div className="empty-chart"><div><Icon name="activity" size={23} /><p><strong>Your timeline starts here.</strong><br />Connect an input to see risk over time.</p></div></div>
       ) : (
         <>
           <div
@@ -102,20 +100,20 @@ export function RiskTimeline({ history, maxHistory, level }: RiskTimelineProps) 
           >
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={data} margin={{ top: 8, right: 8, bottom: 4, left: -18 }}>
-                <CartesianGrid stroke="#1e293b" strokeDasharray="3 3" />
+                <CartesianGrid stroke="var(--line)" strokeDasharray="3 3" />
                 <XAxis
                   dataKey="t"
                   type="number"
                   domain={['dataMin', 'dataMax']}
                   tickFormatter={(value: number) => `${value.toFixed(0)}s`}
-                  stroke="#64748b"
-                  fontSize={11}
+                  stroke="var(--muted)"
+                  fontSize={12}
                 />
                 <YAxis
                   domain={[0, 1]}
                   tickFormatter={(value: number) => `${Math.round(value * 100)}%`}
-                  stroke="#64748b"
-                  fontSize={11}
+                  stroke="var(--muted)"
+                  fontSize={12}
                 />
                 <Tooltip content={renderTooltip} />
                 {/* The engine's corroboration threshold: where MULTIPLE findings start
@@ -125,22 +123,22 @@ export function RiskTimeline({ history, maxHistory, level }: RiskTimelineProps) 
                   type="monotone"
                   dataKey="risk"
                   name="Risk score"
-                  stroke="#38bdf8"
-                  strokeWidth={1.5}
+                  stroke="var(--accent)"
+                  strokeWidth={2}
                   dot={false}
                   isAnimationActive={false}
-                  connectNulls
+                  connectNulls={false}
                 />
                 <Line
                   type="monotone"
                   dataKey="pFatigue"
                   name="P(fatigue) smoothed"
                   stroke="#f59e0b"
-                  strokeWidth={1.5}
+                  strokeWidth={2}
                   strokeDasharray="4 2"
                   dot={false}
                   isAnimationActive={false}
-                  connectNulls
+                  connectNulls={false}
                 />
               </LineChart>
             </ResponsiveContainer>

@@ -18,6 +18,7 @@ model would make every downstream claim about the system false.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -29,7 +30,8 @@ from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .decoding import ImageDecodeError
 from .model import ModelUnavailableError
@@ -125,6 +127,19 @@ def create_app(pipeline: Optional[VisionPipeline] = None) -> FastAPI:
 
     app = FastAPI(title="Fatigue Vision Service", version=SERVICE_VERSION, lifespan=lifespan)
 
+    allowed_origins = [o.strip() for o in os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:3000"
+    ).split(",") if o.strip()]
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
     @app.get("/health")
     async def health() -> Dict[str, Any]:
         p: VisionPipeline = app.state.pipeline
@@ -137,20 +152,50 @@ def create_app(pipeline: Optional[VisionPipeline] = None) -> FastAPI:
         }
 
     @app.post("/api/v1/analyze")
-    async def analyze(request: AnalyzeRequest, http_request: Request) -> Dict[str, Any]:
+    async def analyze(http_request: Request) -> Dict[str, Any]:
         p: VisionPipeline = app.state.pipeline
         stats: ServiceStats = app.state.stats
         stats.frames_received += 1
+
+        content_type = http_request.headers.get("content-type", "").lower()
+        frame_input: Any = None
+        timestamp: Optional[float] = None
+        session_id: str = "default"
+
+        if "application/json" in content_type:
+            try:
+                data = await http_request.json()
+                req = AnalyzeRequest(**data)
+                frame_input = req.frame
+                timestamp = req.timestamp
+                session_id = req.sessionId or "default"
+            except (json.JSONDecodeError, ValidationError) as e:
+                stats.decode_errors += 1
+                raise HTTPException(status_code=422, detail=f"invalid request body: {e}") from e
+        else:
+            # Binary payload (raw JPEG, PNG, or octet-stream)
+            frame_input = await http_request.body()
+            session_id = http_request.headers.get("x-session-id") or http_request.query_params.get("session_id", "default")
+            ts_str = http_request.headers.get("x-timestamp-ms") or http_request.query_params.get("timestamp")
+            if ts_str:
+                try:
+                    timestamp = float(ts_str)
+                except ValueError:
+                    timestamp = None
+
+        if not frame_input:
+            stats.decode_errors += 1
+            raise HTTPException(status_code=400, detail="empty frame body")
 
         # Inference is CPU-bound: keep the event loop free so /health and
         # concurrent sessions stay responsive.
         try:
             body = await run_in_threadpool(
-                p.analyze, request.frame, request.timestamp, request.sessionId or "default")
+                p.analyze, frame_input, timestamp, session_id)
         except ModelUnavailableError as e:
             stats.model_errors += 1
             log_event("model_unavailable", level=logging.ERROR,
-                      sessionId=request.sessionId or "default", reason=str(e))
+                      sessionId=session_id, reason=str(e))
             raise HTTPException(
                 status_code=503,
                 detail=("real inference is unavailable and synthetic fallback is disabled; "
@@ -159,11 +204,11 @@ def create_app(pipeline: Optional[VisionPipeline] = None) -> FastAPI:
         except ImageDecodeError as e:
             stats.decode_errors += 1
             log_event("decode_error", level=logging.WARNING,
-                      sessionId=request.sessionId or "default", reason=str(e))
+                      sessionId=session_id, reason=str(e))
             raise HTTPException(status_code=400, detail=f"undecodable frame: {e}") from e
         except Exception as e:  # pragma: no cover - analyze() is written not to raise
             log_event("analyze_failed", level=logging.ERROR,
-                      sessionId=request.sessionId or "default", error=type(e).__name__)
+                      sessionId=session_id, error=type(e).__name__)
             raise HTTPException(status_code=500, detail=f"vision failure: {type(e).__name__}") from e
 
         stats.frames_processed += 1
@@ -171,7 +216,7 @@ def create_app(pipeline: Optional[VisionPipeline] = None) -> FastAPI:
         if not body.get("face_detected"):
             stats.frames_without_face += 1
         log_event("frame_analyzed", level=logging.DEBUG,
-                  sessionId=request.sessionId or "default",
+                  sessionId=session_id,
                   mode=body.get("mode"),
                   face_detected=body.get("face_detected"),
                   latency_ms=body.get("inference_latency_ms"))
